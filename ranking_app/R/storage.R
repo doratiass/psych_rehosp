@@ -1,10 +1,34 @@
-# Patient data loading and in-session ranking/export helpers.
+# ============================================================================ #
+# Script: ranking_app/R/storage.R
+# Purpose: Define reviewer-app paths, load patient/user CSV files, normalize
+#          users, and build/read/write ranking exports.
+# Inputs: ranking_app/data/patients.csv, ranking_app/data/users.csv, and optional
+#         existing reviewer ranking CSV files.
+# Outputs: In-memory patient/user/ranking objects and user-exported ranking CSVs.
+# Notes: Set PSYCH_RANKING_APP_ROOT to override the default shared app path.
+# ============================================================================ #
+
+# ============================================================================ #
+# Path and Schema Definitions --------------------------------------------------
+# ============================================================================ #
 
 APP_TIMEZONE <- "Asia/Jerusalem"
 
-APP_ROOT <- file.path("", "", "10.100.117.220","Projects$","R09-Geha", 
-                      "R09-Psychosis_Rehospitaliz_Predict_Amir",
-                      "Classification", "ranking_app")
+DEFAULT_APP_ROOT <- file.path(
+  "",
+  "",
+  "10.100.117.220",
+  "Projects$",
+  "R09-Geha",
+  "R09-Psychosis_Rehospitaliz_Predict_Amir",
+  "Classification",
+  "ranking_app"
+)
+
+APP_ROOT <- Sys.getenv(
+  "PSYCH_RANKING_APP_ROOT",
+  unset = DEFAULT_APP_ROOT
+)
 DATA_DIR <- file.path(APP_ROOT, "data")
 
 PATHS <- list(
@@ -24,6 +48,10 @@ USER_RANKING_COLUMNS <- c(
 iso_timestamp <- function(time = Sys.time()) {
   format(as.POSIXct(time, tz = "UTC"), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
 }
+
+# ============================================================================ #
+# General Helpers --------------------------------------------------------------
+# ============================================================================ #
 
 csv_locale <- function(tz = "UTC") {
   readr::locale(encoding = "UTF-8", tz = tz)
@@ -46,7 +74,7 @@ sanitize_username <- function(display_name) {
     stringr::str_replace_all("[^a-z0-9]+", "_") %>%
     stringr::str_replace_all("_+", "_") %>%
     stringr::str_replace_all("^_+|_+$", "")
-  
+
   ifelse(is.na(normalized) | normalized == "", "user", normalized)
 }
 
@@ -60,7 +88,7 @@ local_user_record <- function(
   display_name <- stringr::str_squish(as.character(display_name %||% ""))
   user_file_name <- sanitize_username(user_file_name)
   user_id <- sanitize_username(user_id)
-  
+
   tibble(
     user_id = user_id,
     display_name = display_name,
@@ -75,6 +103,10 @@ normalize_csv_column_names <- function(data) {
   data
 }
 
+# ============================================================================ #
+# User and Patient Loading -----------------------------------------------------
+# ============================================================================ #
+
 load_user_list <- function(file_path = PATHS$users) {
   if (!file.exists(file_path)) {
     stop(
@@ -84,7 +116,7 @@ load_user_list <- function(file_path = PATHS$users) {
       call. = FALSE
     )
   }
-  
+
   users <- readr::read_csv(
     file_path,
     show_col_types = FALSE,
@@ -104,7 +136,7 @@ load_user_list <- function(file_path = PATHS$users) {
   if (!"active" %in% names(users)) {
     users$active <- TRUE
   }
-  
+
   users <- users %>%
     mutate(
       display_name = stringr::str_squish(as.character(.data$display_name)),
@@ -120,14 +152,14 @@ load_user_list <- function(file_path = PATHS$users) {
     ) %>%
     distinct(.data$user_id, .keep_all = TRUE) %>%
     arrange(.data$display_name)
-  
+
   if (nrow(users) == 0) {
     stop(
       "users.csv does not contain any active users with a display_name.",
       call. = FALSE
     )
   }
-  
+
   users
 }
 
@@ -136,7 +168,7 @@ find_user_by_id <- function(users, user_id) {
   selected <- users %>%
     filter(.data$user_id == target_user_id) %>%
     slice_head(n = 1)
-  
+
   if (nrow(selected) == 0) {
     stop("Please choose a valid user.", call. = FALSE)
   }
@@ -148,7 +180,7 @@ find_user_by_file_name <- function(users, user_file_name) {
   selected <- users %>%
     filter(.data$user_file_name == target_file_name) %>%
     slice_head(n = 1)
-  
+
   if (nrow(selected) == 0) {
     stop("Please choose a valid user.", call. = FALSE)
   }
@@ -229,7 +261,7 @@ write_current_user <- function(display_name, paths = PATHS) {
   if (!nzchar(display_name)) {
     stop("Please enter your name.", call. = FALSE)
   }
-  
+
   local_user_record(display_name)
 }
 
@@ -259,7 +291,7 @@ load_patient_data <- function(file_path = PATHS$patients) {
     locale = csv_locale(APP_TIMEZONE)
   ) %>%
     janitor::clean_names()
-  
+
   validate_required_columns(patients, c("id"), "patients.csv")
   patients <- patients %>% mutate(id = as.character(id))
   if (any(is.na(patients$id) | patients$id == "")) {
@@ -277,6 +309,10 @@ user_ranking_file_path <- function(user_file_name, paths = PATHS) {
 }
 
 get_user_rank_path <- user_ranking_file_path
+
+# ============================================================================ #
+# Ranking Data Helpers ---------------------------------------------------------
+# ============================================================================ #
 
 empty_user_rankings <- function() {
   tibble(
@@ -296,13 +332,13 @@ coerce_user_rankings <- function(rankings, user = NULL) {
   if ("saved_at" %in% names(rankings) && !"timestamp" %in% names(rankings)) {
     rankings$timestamp <- rankings$saved_at
   }
-  
+
   for (col in USER_RANKING_COLUMNS) {
     if (!col %in% names(rankings)) {
       rankings[[col]] <- NA
     }
   }
-  
+
   default_display_name <- if (is.null(user)) {
     NA_character_
   } else {
@@ -316,7 +352,7 @@ coerce_user_rankings <- function(rankings, user = NULL) {
       first_or_default(user$user_id, NA_character_)
     )
   }
-  
+
   rankings %>%
     mutate(
       user_display_name = coalesce(
@@ -365,7 +401,7 @@ as_local_user <- function(user) {
       first_or_default(user$user_id, user_file_name)
     ))
   }
-  
+
   user_file_name <- sanitize_username(as.character(user %||% "user"))
   local_user_record(user_file_name, user_file_name)
 }
@@ -397,11 +433,11 @@ update_user_case_rating <- function(
     )
   }
   rating_value <- round1(rating_value)
-  
+
   force(paths)
   user <- as_local_user(user)
   rankings <- coerce_user_rankings(rankings, user)
-  
+
   updated_row <- tibble(
     user_display_name = user$display_name[[1]],
     user_file_name = user$user_file_name[[1]],
@@ -410,7 +446,7 @@ update_user_case_rating <- function(
     timestamp = iso_timestamp(),
     notes = as.character(notes %||% NA_character_)
   )
-  
+
   rankings %>%
     filter(.data$case_id != updated_row$case_id[[1]]) %>%
     bind_rows(updated_row) %>%
@@ -428,6 +464,10 @@ get_next_case_index <- derive_next_case_index
 get_resume_position <- function(patient_ids, rankings) {
   derive_next_case_index(patient_ids, rankings)
 }
+
+# ============================================================================ #
+# Ranking File Discovery and Export -------------------------------------------
+# ============================================================================ #
 
 get_default_save_dir <- function() {
   if (!dir.exists(DATA_DIR)) {
@@ -449,11 +489,11 @@ get_ranking_search_dirs <- function(paths = PATHS) {
     DATA_DIR
   ))
   search_dirs <- search_dirs[dir.exists(search_dirs)]
-  
+
   if (length(search_dirs) == 0) {
     return(character())
   }
-  
+
   normalizePath(search_dirs, winslash = "/", mustWork = FALSE)
 }
 
@@ -480,7 +520,7 @@ candidate_ranking_files <- function(user, paths = PATHS) {
   if (length(search_dirs) == 0) {
     return(character())
   }
-  
+
   patterns <- ranking_file_patterns(user)
   candidates_by_dir <- lapply(search_dirs, function(dir) {
     files <- list.files(
@@ -500,11 +540,11 @@ candidate_ranking_files <- function(user, paths = PATHS) {
     if (length(candidates) == 0) {
       return(character())
     }
-    
+
     info <- file.info(candidates)
     candidates[order(info$mtime, decreasing = TRUE)]
   })
-  
+
   unlist(candidates_by_dir, use.names = FALSE)
 }
 
@@ -516,7 +556,7 @@ validate_ranking_file <- function(df, user = NULL) {
       message = paste("missing columns:", paste(missing, collapse = ", "))
     ))
   }
-  
+
   coerced <- coerce_user_rankings(as_tibble(df), user)
   if (!is.null(user) && nrow(coerced) > 0) {
     expected <- as_local_user(user)$user_file_name[[1]]
@@ -526,7 +566,7 @@ validate_ranking_file <- function(df, user = NULL) {
       return(list(valid = FALSE, message = "file belongs to a different user"))
     }
   }
-  
+
   list(valid = TRUE, message = "", rankings = coerced)
 }
 
@@ -540,7 +580,7 @@ load_existing_ranking <- function(user, paths = PATHS) {
       warning = NULL
     ))
   }
-  
+
   warnings <- character()
   for (path in candidates) {
     loaded <- tryCatch(
@@ -564,7 +604,7 @@ load_existing_ranking <- function(user, paths = PATHS) {
         NULL
       }
     )
-    
+
     if (!is.null(loaded)) {
       if (length(warnings) > 0) {
         loaded$warning <- paste(
@@ -575,7 +615,7 @@ load_existing_ranking <- function(user, paths = PATHS) {
       return(loaded)
     }
   }
-  
+
   list(
     rankings = empty_user_rankings(),
     path = candidates[[1]],
@@ -590,7 +630,7 @@ ensure_csv_extension <- function(path) {
   if (is.null(path) || length(path) == 0 || !nzchar(path[[1]])) {
     return("")
   }
-  
+
   path <- path[[1]]
   if (!grepl("\\.csv$", path, ignore.case = TRUE)) {
     path <- paste0(path, ".csv")
@@ -604,7 +644,7 @@ build_ranking_export <- function(user, rankings) {
   if (nrow(rankings) == 0) {
     return(rankings)
   }
-  
+
   rankings %>%
     arrange(.data$case_id) %>%
     transmute(
@@ -632,13 +672,13 @@ create_topmost_dialog_parent <- function() {
 prompt_save_file <- function(user) {
   initial_dir <- get_default_save_dir()
   initial_file <- default_ranking_filename(user)
-  
+
   if (
     .Platform$OS.type == "windows" && requireNamespace("tcltk", quietly = TRUE)
   ) {
     parent <- create_topmost_dialog_parent()
     on.exit(try(tcltk::tkdestroy(parent), silent = TRUE), add = TRUE)
-    
+
     selected <- tcltk::tkgetSaveFile(
       parent = parent,
       initialdir = initial_dir,
@@ -649,7 +689,7 @@ prompt_save_file <- function(user) {
     )
     return(ensure_csv_extension(as.character(selected)))
   }
-  
+
   # Non-Windows fallback keeps development/testing usable; production launch is Windows.
   file.path(initial_dir, initial_file)
 }
@@ -659,7 +699,7 @@ save_ranking_export <- function(user, rankings, path) {
   if (nrow(export_data) == 0) {
     stop("There are no rankings to export.", call. = FALSE)
   }
-  
+
   dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
   readr::write_csv(export_data, path, na = "")
   invisible(normalizePath(path, winslash = "/", mustWork = FALSE))

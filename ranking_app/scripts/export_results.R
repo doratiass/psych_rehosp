@@ -1,6 +1,24 @@
+# ============================================================================ #
+# Script: ranking_app/scripts/export_results.R
+# Purpose: Collect reviewer ranking CSV files and export a timestamped combined
+#          rankings file.
+# Inputs: Ranking CSV files discovered under ranking_app/app_data/users and
+#         storage/session helpers from the reviewer app.
+# Outputs: ranking_app/data/exports/user_rankings_<timestamp>.csv.
+# Notes: Intended for administrative export of reviewer outputs; no model
+#        scoring or scientific analysis is performed here.
+# ============================================================================ #
+
+# ============================================================================ #
+# Resolve App Root and Load Dependencies --------------------------------------
+# ============================================================================ #
 script_file_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
 APP_ROOT <- if (length(script_file_arg) > 0) {
-  normalizePath(file.path(dirname(sub("^--file=", "", script_file_arg[[1]])), ".."), winslash = "/", mustWork = FALSE)
+  normalizePath(
+    file.path(dirname(sub("^--file=", "", script_file_arg[[1]])), ".."),
+    winslash = "/",
+    mustWork = FALSE
+  )
 } else {
   normalizePath(getwd(), winslash = "/", mustWork = FALSE)
 }
@@ -19,6 +37,10 @@ source(file.path(APP_ROOT, "R", "storage.R"), encoding = "UTF-8")
 
 initialize_storage()
 
+# ============================================================================ #
+# Export Rankings --------------------------------------------------------------
+# ============================================================================ #
+
 export_user_rankings <- function() {
   legacy_rankings_dir <- file.path(APP_ROOT, "app_data", "users")
   ranking_files <- list.files(
@@ -26,24 +48,36 @@ export_user_rankings <- function() {
     pattern = "^user_rank_.*\\.csv$",
     full.names = TRUE
   )
-  
+
   rankings <- if (length(ranking_files) == 0) {
     empty_user_rankings()
   } else {
     purrr::map_dfr(ranking_files, function(path) {
-      raw <- readr::read_csv(path, show_col_types = FALSE, col_types = cols(.default = col_character()), locale = csv_locale())
+      raw <- readr::read_csv(
+        path,
+        show_col_types = FALSE,
+        col_types = cols(.default = col_character()),
+        locale = csv_locale()
+      )
       coerce_user_rankings(raw)
     })
   }
-  
+
   export_dir <- file.path(DATA_DIR, "exports")
   dir.create(export_dir, recursive = TRUE, showWarnings = FALSE)
-  export_file <- file.path(export_dir, paste0("user_rankings_", format(Sys.time(), "%Y%m%dT%H%M%SZ", tz = "UTC"), ".csv"))
-  
+  export_file <- file.path(
+    export_dir,
+    paste0(
+      "user_rankings_",
+      format(Sys.time(), "%Y%m%dT%H%M%SZ", tz = "UTC"),
+      ".csv"
+    )
+  )
+
   rankings <- rankings %>%
     mutate(across(where(is.numeric), round1)) %>%
     select(all_of(USER_RANKING_COLUMNS))
-  
+
   readr::write_csv(rankings, export_file)
   message("Success. User rankings exported to: ", export_file)
   invisible(export_file)
