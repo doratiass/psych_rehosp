@@ -75,7 +75,10 @@ export_user_rankings <- function() {
   )
 
   rankings <- rankings %>%
-    mutate(across(where(is.numeric), round1)) %>%
+    mutate(
+      rating = round_rating(.data$rating),
+      time_to_rating_seconds = suppressWarnings(as.numeric(.data$time_to_rating_seconds))
+    ) %>%
     select(all_of(USER_RANKING_COLUMNS))
 
   readr::write_csv(rankings, export_file)

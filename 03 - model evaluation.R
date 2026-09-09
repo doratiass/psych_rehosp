@@ -1,487 +1,339 @@
 # ============================================================================ #
-# Script: 03 - model evaluation.R
-# Purpose: Evaluate the fitted XGBoost model, generate descriptive Table 1,
-#          discrimination/calibration plots, and SHAP-based explanation figures.
-# Inputs: data/model_data.RData produced by 02 - model_fitting.R.
-# Outputs: export/tbl_1.docx, export/fig1.pdf, export/fig2.pdf, and
-#          data/roc_data.RData.
-# Notes: Preserves the existing bootstrap counts, metrics, calibration method,
-#        SHAP workflow, plot settings, and exported file names.
+# Script: 04 - ml_vs_md.R
+# Purpose: Compare psychiatrist-assigned rehospitalization risk ratings with
+#          existing ML model predictions for the same rated patients.
+# Inputs: data/model_data.RData and/or ranking_app/data/patients.csv, plus
+#         psychiatrist rating CSV files containing user, case, rating, and time
+#         fields.
+# Outputs: data/ml_vs_md_data.RData, export/ml_vs_md_*.csv, and up to two
+#          figures comparing ML and psychiatrist performance.
+# Notes: The psychiatrist-rating design is partially crossed. Most patients were
+#        rated by one psychiatrist, while a selected subgroup was rated by all
+#        three psychiatrists. The fair primary comparison is therefore restricted
+#        to patients with psychiatrist ratings, ML predictions, and observed
+#        outcomes.
 # ============================================================================ #
 
 # ============================================================================ #
-# Load Packages and Model Objects ---------------------------------------------
+# Load Packages ----------------------------------------------------------------
 # ============================================================================ #
-library(tidyverse)
-library(tidymodels)
-library(gtsummary)
-library(flextable)
+source("00 - functions.R")
 library(ggpubr)
-library(modelr)
 library(probably)
-library(shapviz)
-
-load("data/model_data.RData")
-dir.create("data", recursive = TRUE, showWarnings = FALSE)
-dir.create("export", recursive = TRUE, showWarnings = FALSE)
+library(dcurves)
+library(betacal)
+library(lme4)
+library(ggrepel)
+library(scales)
 
 set.seed(45)
 cat("\f")
 
+
 # ============================================================================ #
-# Theme and Functions ----------------------------------------------------------
+# Create prediction DF ---------------------------------------------------------
 # ============================================================================ #
+# ---------------------------------------------------------------------------- #
+## Load Psychiatrist Ratings ---------------------------------------------------
+# ---------------------------------------------------------------------------- #
 
-# -----------------------------------------------------------------------------#
-## Theme definitions -----------------------------------------------------------
-# -----------------------------------------------------------------------------#
-# Define a consistent ggplot theme for visualizations
-plot_theme <- theme(
-  # Optionally, set the font family for text (commented out here).
-  # text = element_text(family = "Gill Sans"),
-  plot.title = element_text(size = 25, hjust = 0.5), # Large, centered plot titles.
-  axis.title = element_text(size = 17), # Axis title text size.
-  axis.text = element_text(size = 15), # Axis tick label size.
-  legend.text = element_text(size = 15), # Legend text size.
-  strip.text = element_text(size = 15)
-) # Facet label text size.
+rank_path <- "data/ranking"
+rankers <- list.files(rank_path)
 
-color_pal <- 'Set1' # Color palette to be used in plots.
+ratings_raw <- map_dfr(rankers, ~read_csv(file.path(rank_path, .x), show_col_types = FALSE,
+                                          col_types = cols(.default = col_character())))
 
-line_size <- 1.2 # Standard thickness for lines in plots.
-leg_size_4 <- 16 # Likely used for setting legend text size in certain plots.
+ratings_clean <- ratings_raw %>%
+  mutate(
+    user_display_name = str_squish(as.character(user_display_name)),
+    user_file_name = str_squish(as.character(user_file_name)),
+    case_id = str_squish(as.character(case_id)),
+    rating = suppressWarnings(as.numeric(rating)),
+    timestamp = parse_datetime_col(timestamp),
+    case_started_at = parse_datetime_col(case_started_at),
+    case_saved_at = parse_datetime_col(case_saved_at),
+    time_to_rating_seconds = suppressWarnings(
+      as.numeric(time_to_rating_seconds)
+    ),
+    rating_exclusion_reason = case_when(
+      is.na(case_id) | case_id == "" ~ "missing_case_id",
+      is.na(user_file_name) | user_file_name == "" ~ "missing_user_file_name",
+      is.na(rating) ~ "missing_rating",
+      TRUE ~ NA_character_
+    )
+  )
 
-# -----------------------------------------------------------------------------#
-## Variable Labeling Dictionary ------------------------------------------------
-# Description: Maps original variable names to more descriptive, human-readable labels.
-# -----------------------------------------------------------------------------#
+ratings_valid <- ratings_clean %>%
+  filter(is.na(rating_exclusion_reason)) %>%
+  arrange(
+    user_file_name,
+    case_id,
+    desc(case_saved_at),
+    desc(timestamp)
+  ) %>%
+  distinct(user_file_name, case_id, .keep_all = TRUE)
 
-vars_dict <- tibble(
-  # ED utilization (mental health)
-  "er_mh_n"        = "Mental health ED visits (count)",
-  "er_mh_diff_fac" = "Mental health ED visits at different facilities (count)",
-
-  # Labs during index hospitalization
-  "labs_hosp_val_hem_01_hemoglobin"  = "Hemoglobin during hospitalization",
-  "labs_hosp_val_hem_03_mcv"         = "MCV during hospitalization",
-  "labs_hosp_val_hem_04_rdw"         = "RDW during hospitalization",
-  "labs_hosp_val_inf_01_wbc"         = "WBC during hospitalization",
-  "labs_hosp_val_inf_02_neutrophils" = "Neutrophils during hospitalization",
-  "labs_hosp_val_inf_03_lymphocytes" = "Lymphocytes during hospitalization",
-  "labs_hosp_val_inf_04_eosinophils" = "Eosinophils during hospitalization",
-  "labs_hosp_val_met_01_glucose"     = "Glucose during hospitalization",
-  "labs_hosp_val_ren_01_creatinine"  = "Creatinine during hospitalization",
-  "labs_hosp_val_ren_02_urea"        = "Urea/BUN during hospitalization",
-  "labs_hosp_val_inf_05_crp"         = "CRP during hospitalization",
-
-  # Medications
-  "med_in_hosp_antipsychotics" = "Meds in hospitalization: antipsychotics",
-  "med_in_hosp_cardiovascular" = "Meds in hospitalization: cardiovascular drugs",
-
-  "med_post_hosp_diazepines_oxazepines_thiazepines_and_oxepines" =
-    "Post-discharge meds: benzodiazepines",
-  "med_post_hosp_thioxanthene_derivatives" = "Post-discharge meds: thioxanthene derivatives",
-  "med_post_hosp_fga" = "Post-discharge meds: FGA",
-  "med_post_hosp_sga" = "Post-discharge meds: SGA",
-  "med_post_hosp_n_antipsychotics" = "Post-discharge antipsychotic (count)",
-  "med_post_hosp_n_inj"            = "Post-discharge long-acting injectable antipsychotic administrations (count)",
-  "med_post_hosp_none"             = "No antipsychotic treatment recorded post-discharge",
-
-  # Imaging
-  "img_in_head" = "Head imaging performed during index hospitalization",
-
-  # Admission / hospitalization characteristics
-  "adms_age"    = "Age (years)",
-  "adms_time"   = "Time of admission",
-  "adms_length" = "Length of stay (days)",
-  "adms_dow" = "Admission day of the week",
-  "adms_month" = "Admission month",
-
-  # Demographics (one-hot encoded)
-  "dmg_sex" = "Sex (M)",
-  "dmg_sex_@_Female"   = "Sex: Female",
-  "dmg_sex_@_Male"     = "Sex: Male",
-  "dmg_sex_@_other"    = "Sex: Other",
-  "dmg_sex_@_unknown"  = "Sex: Unknown",
-
-  "dmg_birth_place" = "Born in Israel",
-  "dmg_birth_place_@_Abroad"  = "Birthplace: Abroad",
-  "dmg_birth_place_@_Israel"  = "Birthplace: Israel",
-  "dmg_birth_place_@_other"   = "Birthplace: Other",
-  "dmg_birth_place_@_unknown" = "Birthplace: Unknown",
-
-  "dmg_sector" = "Demographic sector",
-  "dmg_sector_@_General"  = "Population sector: General",
-  "dmg_sector_@_other"    = "Population sector: Other",
-  "dmg_sector_@_unknown"  = "Population sector: Unknown",
-
-  "dmg_ses" = "Socioeconomic status",
-  "dmg_ses_@_Low"      = "Socioeconomic status: Low",
-  "dmg_ses_@_Medium"   = "Socioeconomic status: Medium",
-  "dmg_ses_@_other"    = "Socioeconomic status: Other",
-  "dmg_ses_@_unknown"  = "Socioeconomic status: Unknown",
-
-  "dmg_periphery_@_Medium"       = "Periphery index: Medium",
-  "dmg_periphery_@_Very.central" = "Periphery index: Very central",
-  "dmg_periphery_@_other"        = "Periphery index: Other",
-  "dmg_periphery_@_unknown"      = "Periphery index: Unknown",
-
-  # Admission department
-  "adms_department" = "Admission department",
-  "adms_department_@_Internal.medicine" = "Admission: Internal medicine",
-  "adms_department_@_Mental.health"     = "Admission: Psychiatric ward",
-  "adms_department_@_other"             = "Admission: Other",
-  "adms_department_@_unknown"           = "Admission: Unknown",
-
-  # Admission source / referral
-  "adms_ref" = "Admission refference",
-  "adms_ref_@_ER"      = "Admission source: Emergency department",
-  "adms_ref_@_Other"   = "Admission source: Other",
-  "adms_ref_@_other"   = "Admission source: Other (alt coding)",
-  "adms_ref_@_unknown" = "Admission source: Unknown",
-
-  # Admission diagnosis
-  "diag_psychosis_non_organic" = "Index admission diagnosis: non-organic psychotic disorder",
-  "diag_mood" = "Index admission diagnosis: mood (affective) disorder",
-  "diag_substance_use" = "Index admission diagnosis: substance use disorder",
-  "diag_organic_cognitive" = "Index admission diagnosis: organic cognitive/mental disorder",
-  "diag_psychosis_organic" = "Index admission diagnosis: organic psychotic disorder",
-
-  # Discharge disposition
-  "adms_release" = "Discharge",
-  "adms_release_@_Discharge...home" = "Discharge destination: Home",
-  "adms_release_@_Transfer"         = "Discharge destination: Transfer",
-  "adms_release_@_other"            = "Discharge destination: Other",
-  "adms_release_@_unknown"          = "Discharge destination: Unknown"
+# ---------------------------------------------------------------------------- #
+## Load ML Predictions -------------------------------------------------
+# ---------------------------------------------------------------------------- #
+ml_predictions <- bind_cols(
+  testing(final_xgb_fit$splits[[1]]) %>%
+    select(case_id = id, med_post_hosp_n_antipsychotics),
+  collect_predictions(final_xgb_fit) %>%
+    cal_apply(cal_estimate_logistic(xgb_train_fit, smooth = TRUE)) %>%
+    select(ml_pred = .pred_1, outcome)
 ) %>%
-  pivot_longer(
-    cols = 1:ncol(.),
-    names_to  = "var",
-    values_to = "name"
+  mutate(outcome_num = as.numeric(ifelse(outcome=="1",1,0)))
+
+# ---------------------------------------------------------------------------- #
+## Rating Design Summary --------------------------------------------------------
+# ---------------------------------------------------------------------------- #
+case_rating_counts <- ratings_valid %>%
+  group_by(case_id) %>%
+  summarise(
+    n_raters = n_distinct(user_file_name),
+    .groups = "drop"
   )
 
+rating_design_by_psychiatrist <- ratings_valid %>%
+  group_by(user_display_name, user_file_name) %>%
+  summarise(
+    n_ratings = n(),
+    n_unique_cases = n_distinct(case_id),
+    rating_median = safe_median(rating),
+    rating_q1 = safe_quantile(rating, 0.25),
+    rating_q3 = safe_quantile(rating, 0.75),
+    time_seconds_median = safe_median(time_to_rating_seconds),
+    time_seconds_q1 = safe_quantile(time_to_rating_seconds, 0.25),
+    time_seconds_q3 = safe_quantile(time_to_rating_seconds, 0.75),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    summary_type = "psychiatrist",
+    cases_rated_once = NA_integer_,
+    cases_rated_by_all_three = NA_integer_,
+    total_rated_cases = NA_integer_,
+    total_linked_cases = NA_integer_
+  ) %>%
+  select(summary_type, everything())
 
-
-
-# -----------------------------------------------------------------------------#
-# Function: label_get
-# Description: Returns the descriptive label for a variable if it exists in the
-#              vars_dict; otherwise, returns the original variable name.
-# -----------------------------------------------------------------------------#
-label_get <- function(x) {
-  ifelse(
-    x %in% vars_dict$var,
-    vars_dict[vars_dict$var == x, "name", drop = TRUE],
-    x
+rating_design_overall <- tibble(
+  summary_type = "overall",
+  user_display_name = "All psychiatrists",
+  user_file_name = "all",
+  n_ratings = nrow(ratings_valid),
+  n_unique_cases = n_distinct(ratings_valid$case_id),
+  rating_median = safe_median(ratings_valid$rating),
+  rating_q1 = safe_quantile(ratings_valid$rating, 0.25),
+  rating_q3 = safe_quantile(ratings_valid$rating, 0.75),
+  time_seconds_median = safe_median(ratings_valid$time_to_rating_seconds),
+  time_seconds_q1 = safe_quantile(ratings_valid$time_to_rating_seconds, 0.25),
+  time_seconds_q3 = safe_quantile(ratings_valid$time_to_rating_seconds, 0.75),
+  cases_rated_once = sum(case_rating_counts$n_raters == 1),
+  cases_rated_by_all_three = sum(case_rating_counts$n_raters == 3),
+  total_rated_cases = n_distinct(ratings_valid$case_id),
+  total_linked_cases = n_distinct(
+    intersect(ratings_valid$case_id, ml_predictions$case_id)
   )
-}
-
-# -----------------------------------------------------------------------------#
-# Function: vars_label
-# Description: Applies label_get to each element of a vector of variable names.
-# -----------------------------------------------------------------------------#
-vars_label <- function(x) {
-  sapply(x, label_get, USE.NAMES = FALSE)
-}
-
-# -----------------------------------------------------------------------------#
-# Function: var_get
-# Description: Retrieves the original variable name given a descriptive label.
-# -----------------------------------------------------------------------------#
-var_get <- function(x) {
-  ifelse(
-    x %in% vars_dict$name,
-    vars_dict[vars_dict$name == x, "var", drop = TRUE],
-    x
-  )
-}
-
-# -----------------------------------------------------------------------------#
-# Function: bootstrap_pr
-#
-# Purpose:
-#   - Computes the Precision-Recall AUC (area under the curve) for a given set of
-#     bootstrap resamples.
-#
-# Arguments:
-#   - splits: A resampling object (typically from tidymodels) containing training data.
-#
-# Details:
-#   - The function extracts the analysis (training) set from the splits and then
-#     calculates PR AUC using the outcome and predicted event probability.
-#
-# Usage:
-#   - Used for evaluating model performance on bootstrap samples.
-# -----------------------------------------------------------------------------#
-bootstrap_pr <- function(splits) {
-  x <- analysis(splits) # Extract the analysis (training) set.
-  pr_auc(x, outcome, .pred_1, event_level = "first")$.estimate # Calculate and return the PR AUC.
-}
-
-# -----------------------------------------------------------------------------#
-# Function: bootstrap_roc
-#
-# Purpose:
-#   - Computes the ROC AUC (area under the receiver operating characteristic curve)
-#     for a given set of bootstrap resamples.
-#
-# Arguments:
-#   - splits: A resampling object containing the training data.
-#
-# Details:
-#   - Similar to bootstrap_pr, it extracts the analysis set and computes the ROC AUC.
-#
-# Usage:
-#   - Used for evaluating model performance with respect to ROC.
-# -----------------------------------------------------------------------------#
-bootstrap_roc <- function(splits) {
-  x <- analysis(splits) # Extract the analysis (training) set.
-  roc_auc(x, outcome, .pred_1, event_level = "first")$.estimate # Calculate and return the ROC AUC.
-}
-
-# -----------------------------------------------------------------------------#
-# Function: cal_plot
-#
-# Purpose:
-#   - Generates calibration plots for the fitted model on training and test
-#     predictions. Optionally applies logistic calibration estimated from the
-#     training predictions.
-#
-# Arguments:
-#   - final_fit: A list of fitted models used to generate predictions on test data.
-#   - train_fit: A list of fitted models used to generate predictions on training data.
-#   - split: A character string, either "train" or "test", indicating which dataset's
-#            predictions to plot.
-#   - plat: A boolean flag indicating whether to apply Platt scaling (isotonic recalibration).
-#
-# Details:
-#   - Depending on the 'plat' parameter, the function collects predictions,
-#     optionally applies calibration adjustments, and labels each dataset.
-#   - Nested helper functions (coef_int and coef_slope) compute the intercept and slope
-#     from a simple linear regression of observed outcomes on predictions, which are used
-#     for annotating the plot.
-#
-# Returns:
-#   - A ggplot object that visualizes the calibration curves for the three models.
-# -----------------------------------------------------------------------------#
-cal_plot <- function(
-    final_fit,
-    train_fit,
-    # split = c("train", "test"),
-    plat = TRUE
-) {
-
-  if (plat) {
-    # Estimate calibration on training predictions and apply the same
-    # adjustment to both train and test predictions.
-    df <- bind_rows(
-      train_fit %>%
-        collect_predictions() %>%
-        cal_apply(cal_estimate_logistic(train_fit)) %>%
-        mutate(set = "Train", inx = 1),
-      final_fit %>%
-        collect_predictions() %>%
-        cal_apply(cal_estimate_logistic(train_fit)) %>%
-        mutate(set = "Test", inx = 2)
-    )
-  } else {
-    df <- bind_rows(
-      train_fit %>%
-        collect_predictions() %>%
-        mutate(set = "Train", inx = 1),
-      final_fit %>%
-        collect_predictions() %>%
-        mutate(set = "Test", inx = 2)
-    )
-  }
-
-
-  # Nested helper function: coef_int
-  # Computes the intercept of the linear model regressing observed outcome on predictions.
-  coef_int <- function(y, x) {
-    z <- tibble(x = x, y = y)
-    lm_cal <- lm(y ~ x, data = z)
-    round(lm_cal$coefficients[1], 2)
-  }
-
-  # Nested helper function: coef_slope
-  # Computes the slope of the linear model regressing observed outcome on predictions.
-  coef_slope <- function(y, x) {
-    z <- tibble(x = x, y = y)
-    lm_cal <- lm(y ~ x, data = z)
-    round(lm_cal$coefficients[2], 2)
-  }
-
-  # Compute regression coefficients for annotations on the calibration plot.
-  plot_txt <- df %>%
-    mutate(outcome = as.numeric(outcome == "1")) %>%
-    group_by(set, inx) %>%
-    summarise(
-      int = coef_int(outcome, `.pred_1`),
-      slope = coef_slope(outcome, `.pred_1`),
-      .groups = "drop"
-    ) %>%
-    mutate(
-      txt = paste0(set, ", int: ", int, ", slope ", slope)
-    )
-
-  # Create the calibration plot using ggplot2.
-  df %>%
-    mutate(outcome = as.numeric(outcome == "1")) %>%
-    ggplot(aes(.pred_1, outcome, color = set)) +
-    geom_rug(color = "grey", sides = "tb", alpha = 0.2) +
-    geom_smooth(
-      linewidth = line_size,
-      method = "loess",
-      se = TRUE,
-      fullrange = TRUE
-    ) +
-    geom_abline(intercept = 0, slope = 1, linetype = "longdash") +
-    geom_point(
-      data = plot_txt,
-      aes(x = 0.5, y = 0.2 - 0.05 * inx),
-      shape = 15,
-      size = 3
-    ) +
-    geom_text(
-      data = plot_txt,
-      aes(x = 0.53, y = 0.2 - 0.05 * inx, label = txt, size = 15),
-      color = "black",
-      hjust = 0
-    ) +
-    labs(x = "Predicted risk", y = "Observed proportion") +
-    theme_bw() +
-    coord_equal(xlim = c(0, 1), ylim = c(0, 1)) +
-    theme(
-      legend.position = "none",
-      legend.title = element_blank()
-    ) -> plot
-
-  plot
-}
-
-# ============================================================================ #
-# Generate Table 1 -------------------------------------------------------------
-# ============================================================================ #
-
-tbl_1_var <- c(
-  "adms_age",
-  "dmg_sex",
-  "dmg_birth_place",
-  "dmg_sector",
-  "dmg_ses",
-  "adms_department",
-  "adms_ref",
-  "adms_release",
-  "adms_length",
-  "diag_psychosis_non_organic",
-  "diag_mood",
-  "diag_substance_use",
-  "diag_organic_cognitive",
-  "diag_psychosis_organic"
 )
 
-(tbl_1 <- ml_df %>%
-  mutate(
-    outcome = ifelse(outcome == "1", "Rehospitalized", "Control"),
-    adms_release = ifelse(
-      adms_release == "Unknown",
-      NA,
-      as.character(adms_release)
-    )
-  ) %>%
-  select(outcome, all_of(tbl_1_var)) %>%
-  rename_all(function(x) sapply(x, label_get, USE.NAMES = FALSE)) %>%
-  tbl_summary(
-    by = outcome,
-    value = list(
-      label_get("dmg_sex") ~ "Male",
-      label_get("dmg_birth_place") ~ "Israel",
-      label_get("diag_psychosis_non_organic") ~ "TRUE",
-      label_get("diag_mood") ~ "TRUE",
-      label_get("diag_substance_use") ~ "TRUE",
-      label_get("diag_organic_cognitive") ~ "TRUE",
-      label_get("diag_psychosis_organic") ~ "TRUE"
-    ),
-    missing = "no"
-  ) %>%
-  add_n(statistic = "{n_miss} ({p_miss})") %>%
-  add_overall() %>%
-  modify_header(n = "**Missing**"))
+rating_design_summary <- bind_rows(
+  rating_design_by_psychiatrist,
+  rating_design_overall
+)
 
-# Export Table 1 as a Word document
-tbl_1 %>%
-  as_gt() %>%
-  gt::gtsave(filename = "export/tbl_1.docx")
+write_csv(rating_design_summary, "export/ml_vs_md_rating_design.csv")
 
-# ============================================================================ #
-# Figure 1 ---------------------------------------------------------------------
-# ============================================================================ #
-# -----------------------------------------------------------------------------#
-## Summarise Metrics -----------------------------------------------------------
-# -----------------------------------------------------------------------------#
-model_list <- list(xgb_train_fit, final_xgb_fit)
-model_names <- c("Train", "Test")
-sum_models_list <- list()
+# ---------------------------------------------------------------------------- #
+## Patient-Level Psychiatrist Benchmark ----------------------------------------
+# ---------------------------------------------------------------------------- #
+# The primary human benchmark uses the available rating for singly rated patients
+# and the mean rating for patients rated by all three psychiatrists. Rare partial
+# multi-rater cases, if present, are kept and clearly flagged.
 
-for (i in seq_along(model_list)) {
-  bs_df <- bootstraps(model_list[[i]] %>% collect_predictions(), times = 1000)
-
-  par_sum <- bs_df %>%
-    mutate(
-      pr = map_dbl(splits, bootstrap_pr),
-      roc = map_dbl(splits, bootstrap_roc)
-    ) %>%
-    pivot_longer(cols = !c(splits, id), values_to = "val", names_to = "par") %>%
-    group_by(par) %>%
-    mutate(model = model_names[i])
-
-  sum_models_list <- append(sum_models_list, list(par_sum))
-}
-
-sum_models <- bind_rows(sum_models_list)
-
-sum_models %>%
-  filter(par == "roc") %>%
-  group_by(model) %>%
+md_patient_scores <- ratings_valid %>%
+  group_by(case_id) %>%
   summarise(
-    mean = mean(val),
-    ul = quantile(val, 0.975),
-    ll = quantile(val, 0.025)
-  ) -> roc_bootstrap
+    n_raters = n_distinct(user_file_name),
+    raters = paste(sort(unique(user_file_name)), collapse = "; "),
+    md_score_mean = mean(rating, na.rm = TRUE),
+    md_score_median = median(rating, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    rating_design = case_when(
+      n_raters == 1 ~ "one_psychiatrist",
+      n_raters == 3 ~ "three_psychiatrists",
+      TRUE ~ paste0(n_raters, "_psychiatrists")
+    )
+  )
+
+# ---------------------------------------------------------------------------- #
+## ICC - rating agreement ----------------------------------------
+# ---------------------------------------------------------------------------- #
+
+# Clean and keep one rating per psychiatrist-case pair
+ratings_clean <- ratings_valid %>%
+  mutate(
+    rating = as.numeric(rating),
+    rating_pct = rating * 100
+  ) %>%
+  filter(!is.na(user_file_name), !is.na(case_id), !is.na(rating_pct)) %>%
+  group_by(case_id, user_file_name) %>%
+  summarise(rating_pct = mean(rating_pct), .groups = "drop")
+
+# Keep the subset reviewed by all three psychiatrists
+shared_ratings <- ratings_clean %>%
+  group_by(case_id) %>%
+  filter(n_distinct(user_file_name) == 3) %>%
+  ungroup() %>%
+  mutate(
+    case_id = factor(case_id),
+    user_file_name = factor(user_file_name)
+  )
+
+# Mixed-effects model:
+# rating = overall mean + patient random effect + psychiatrist random effect + residual noise
+icc_model <- lmer(
+  rating_pct ~ 1 + (1 | case_id) + (1 | user_file_name),
+  data = shared_ratings,
+  REML = TRUE
+)
+
+# Extract variance components
+(var_comp <- as.data.frame(VarCorr(icc_model)))
+
+var_patient <- var_comp %>%
+  filter(grp == "case_id") %>%
+  pull(vcov)
+
+var_doctor <- var_comp %>%
+  filter(grp == "user_file_name") %>%
+  pull(vcov)
+
+var_residual <- var_comp %>%
+  filter(grp == "Residual") %>%
+  pull(vcov)
+
+(icc_patient <- var_patient / (var_patient + var_doctor + var_residual))
+
+doctor_variance_share <- var_doctor / (var_patient + var_doctor + var_residual)
+
+icc_results <- tibble(
+  variance_patient = var_patient,
+  variance_psychiatrist = var_doctor,
+  variance_residual = var_residual,
+  ICC_patient = icc_patient,
+  psychiatrist_variance_share = doctor_variance_share
+)
+
+icc_results
+
+plot_df <- shared_ratings %>%
+  group_by(case_id) %>%
+  mutate(mean_rating = mean(rating_pct)) %>%
+  ungroup() %>%
+  mutate(case_id_ordered = fct_reorder(case_id, mean_rating))
+
+ggplot(plot_df, aes(x = case_id_ordered, y = rating_pct, color = user_file_name)) +
+  geom_line(aes(group = case_id_ordered), color = "grey70", linewidth = 0.5) +
+  geom_point(size = 2.5, alpha = 0.9) +
+  labs(
+    x = "Patient case, ordered by mean psychiatrist-estimated risk",
+    y = "Psychiatrist-estimated 5-year rehospitalization risk (%)",
+    color = "Psychiatrist"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    axis.text.x = element_blank(),
+    axis.ticks.x = element_blank()
+  )
+
+
+# ---------------------------------------------------------------------------- #
+## Join Psychiatrist Benchmark with ML Predictions -----------------------------
+# ---------------------------------------------------------------------------- #
+
+analysis_df <- md_patient_scores %>%
+  inner_join(ml_predictions, by = "case_id") %>%
+  filter(
+    !is.na(outcome),
+    !is.na(outcome_num),
+    !is.na(ml_pred),
+    !is.na(md_score_mean)
+  )
+
+# ============================================================================ #
+# Discrimination Analysis ------------------------------------------------------
+# ============================================================================ #
+# ML and psychiatrist ROC-AUC are estimated on the exact same patients. The AUC
+# difference is ML AUC minus the primary psychiatrist benchmark AUC.
+
+primary_ml_auc <- auc_estimate(analysis_df, "ml_pred")
+primary_md_auc <- auc_estimate(analysis_df, "md_score_mean")
+
+auc_bootstrap <- bootstrap_auc(
+  analysis_df,
+  md_score_col = "md_score_mean",
+  n_boot = n_boot
+)
+
+ml_ci <- ci_quantiles(auc_bootstrap$ml_auc)
+md_ci <- ci_quantiles(auc_bootstrap$md_auc)
+diff_ci <- ci_quantiles(auc_bootstrap$auc_difference)
+
+performance_discrimination <- tibble(
+  analysis = "discrimination",
+  model = c(
+    "ML predicted risk",
+    "Psychiatrist rating",
+    "Difference: ML minus psychiatrist"
+  ),
+  metric = "roc_auc",
+  estimate = c(
+    primary_ml_auc,
+    primary_md_auc,
+    primary_ml_auc - primary_md_auc
+  ),
+  ci_lower = c(ml_ci[[1]], md_ci[[1]], diff_ci[[1]]),
+  ci_upper = c(ml_ci[[2]], md_ci[[2]], diff_ci[[2]]),
+  n_patients = nrow(analysis_df),
+  n_events = sum(analysis_df$outcome_num == 1),
+  n_boot = n_boot
+)
 
 # -----------------------------------------------------------------------------#
 ## Build ROC Curves ------------------------------------------------------------
 # -----------------------------------------------------------------------------#
-xgb_roc_train <- xgb_train_fit %>%
-  collect_predictions() %>%
-  roc_curve(outcome, .pred_1, event_level = "first") %>%
+performance_discrimination
+
+roc_ml <- analysis_df %>%
+  roc_curve(outcome, ml_pred, event_level = "first") %>%
   mutate(
     model = paste0(
-      roc_bootstrap[2, 1],
+      performance_discrimination[1, 2],
       " - ",
-      sprintf("%#.3f", roc_bootstrap[2, 2]),
+      sprintf(performance_discrimination[1, 4], fmt = '%#.3f'),
       " (",
-      sprintf("%#.3f", roc_bootstrap[2, 4, drop = TRUE]),
+      sprintf(performance_discrimination[1, 5, drop = TRUE], fmt = '%#.3f'),
       "-",
-      sprintf("%#.3f", roc_bootstrap[2, 3, drop = TRUE]),
+      sprintf(performance_discrimination[1, 6, drop = TRUE], fmt = '%#.3f'),
       ")"
     ),
     inx = 1
   )
 
-xgb_roc_test <- final_xgb_fit %>%
-  collect_predictions() %>%
-  roc_curve(outcome, .pred_1, event_level = "first") %>%
+roc_md <- analysis_df %>%
+  roc_curve(outcome, md_score_mean, event_level = "first") %>%
   mutate(
     model = paste0(
-      roc_bootstrap[1, 1],
+      performance_discrimination[2, 2],
       " - ",
-      sprintf("%#.3f", roc_bootstrap[1, 2]),
+      sprintf(performance_discrimination[2, 4], fmt = '%#.3f'),
       " (",
-      sprintf("%#.3f", roc_bootstrap[1, 4, drop = TRUE]),
+      sprintf(performance_discrimination[2, 5, drop = TRUE], fmt = '%#.3f'),
       "-",
-      sprintf("%#.3f", roc_bootstrap[1, 3, drop = TRUE]),
+      sprintf(performance_discrimination[2, 6, drop = TRUE], fmt = '%#.3f'),
       ")"
     ),
     inx = 2
@@ -490,7 +342,7 @@ xgb_roc_test <- final_xgb_fit %>%
 # ---------------------------------------------------------------------------- #
 ## ROC Plot -------------------------------------------------------------------
 # ---------------------------------------------------------------------------- #
-roc_plot <- rbind(xgb_roc_train, xgb_roc_test) %>%
+roc_plot <- rbind(roc_ml, roc_md) %>%
   ggplot(aes(x = 1 - specificity, y = sensitivity, color = model)) +
   geom_abline(
     lty = 2,
@@ -512,16 +364,55 @@ roc_plot <- rbind(xgb_roc_train, xgb_roc_test) %>%
   scale_color_brewer(palette = color_pal) +
   theme(legend.position = "none", legend.title = element_blank())
 
+# ============================================================================ #
+# Calibration Analysis ---------------------------------------------------------
+# ============================================================================ #
+# Psychiatrist ratings are used on their original 0-1 scale. The difference is
+# ML minus psychiatrist; for Brier score and ICI, negative values favor ML.
+
+calibration_estimates <- calibration_pair(
+  analysis_df,
+  ml_prob_col = "ml_pred",
+  md_prob_col = "md_score_mean"
+)
+
+calibration_bootstrap <- bootstrap_calibration(
+  analysis_df,
+  ml_prob_col = "ml_pred",
+  md_prob_col = "md_score_mean",
+  n_boot = n_boot
+)
+
+calibration_ci <- calibration_ci_summary(calibration_bootstrap)
+
+performance_calibration <- calibration_performance_table(
+  calibration_estimates = calibration_estimates,
+  calibration_ci = calibration_ci,
+  n_patients = nrow(analysis_df),
+  n_events = sum(analysis_df$outcome_num == 1),
+  n_boot = n_boot
+)
+
+primary_performance <- bind_rows(
+  performance_discrimination,
+  performance_calibration
+)
+
+write_csv(primary_performance, "export/ml_vs_md_performance.csv")
+
+
+save(analysis_df, file = file.path("data","rating_data.RData"))
+
 # ---------------------------------------------------------------------------- #
 ## Calibration Plots ----------------------------------------------------------
 # ---------------------------------------------------------------------------- #
-calib_plot <- cal_plot(final_xgb_fit, xgb_train_fit) +
+calib_plot <- cal_plot_ml_md(analysis_df) +
   plot_theme +
   scale_color_brewer(palette = color_pal)
 
-# -----------------------------------------------------------------------------#
-## Final Plot ------------------------------------------------------------------
-# -----------------------------------------------------------------------------#
+# ============================================================================ #
+# Figure 1 ---------------------------------------------------------------------
+# ============================================================================ #
 sums_plot <- ggarrange(
   roc_plot,
   calib_plot,
@@ -531,149 +422,147 @@ sums_plot <- ggarrange(
 
 sums_plot
 
-# -----------------------------------------------------------------------------#
-## Save Outputs ----------------------------------------------------------------
-# -----------------------------------------------------------------------------#
 ggsave(
   filename = file.path("export", "fig1.pdf"),
   plot = ggplot2::last_plot(),
-  width = 32,
-  height = 16,
+  width = 40,
+  height = 20,
   dpi = 300,
   units = "cm",
   bg = "white"
 )
 
-save(
-  sum_models, roc_bootstrap,
-  xgb_roc_train, xgb_roc_test,
-  roc_plot,
-  calib_plot,
-  file = "data/roc_data.RData"
-)
-
 # ============================================================================ #
 # Figure 2 ---------------------------------------------------------------------
 # ============================================================================ #
-# ---------------------------------------------------------------------------- #
-## SHAP data -------------------------------------------------------------------
-# ---------------------------------------------------------------------------- #
-xgb_shap_data <- bake(
-  xgb_rec %>%
-    prep(),
-  has_role("predictor"),
-  new_data = df_train,
-  composition = "matrix"
-)
+fair_df <- left_join(
+  testing(final_xgb_fit$splits[[1]]),
+  analysis_df %>% select(id = case_id, md_pred = md_score_mean, ml_pred)
+) %>%
+  transmute(
+    dmg_sex, dmg_sector, dmg_ses, dmg_periphery, outcome,dmg_birth_place,
+    #dmg_immigration = ifelse(dmg_immigration == "TRUE", "Immigrant", "Non-immigrant"),
+    outcome_num = as.numeric(as.character(outcome)),
+    age_group = as.character(cut(
+      adms_age,
+      breaks = c(-Inf, 24, 34, 44, 54, Inf),
+      labels = c("18-24", "25-34", "35-44", "45-54", "55-65"),
+      right = TRUE
+    )),
+    ml_pred,
+    md_pred ,
+    pred_class = factor(
+      if_else(ml_pred >= 0.3, 1, 0),
+      levels = c(0, 1)
+    ),
+    lp = qlogis(ml_pred)
+  )
 
-shap_xgb <- shapviz(
-  extract_fit_engine(final_xgb_fit),
-  X_pred = xgb_shap_data,
-  interactions = TRUE
-)
+prot_var <- list(Sector = "dmg_sector",
+                 Sex = "dmg_sex",
+                 SES = "dmg_ses",
+                 Periphery = "dmg_periphery",
+                 Age = "age_group",
+                 `Birth Place` = "dmg_birth_place")
 
-# ---------------------------------------------------------------------------- #
-## Figures ---------------------------------------------------------------------
-# ---------------------------------------------------------------------------- #
-shap_imp_bar_xgb <- sv_importance(
-  shap_xgb,
-  kind = "bar",
-  show_numbers = TRUE,
-  max_display = 15
-) +
-  scale_y_discrete(labels = vars_label) +
-  theme_classic() +
-  plot_theme
+ml_group_cal <- group_cal(fair_df, prot_var, xmin = 0.15, xmax = 0.6) +
+  ggtitle("Machine-leaning model")
+md_group_cal <- group_cal(fair_df, prot_var, pred_col = "md_pred", xmin = 0.15, xmax = 0.6) +
+  ggtitle("Psychiatrists-estimated risk")
 
-shap_imp_bee_xgb <- sv_importance(
-  shap_xgb,
-  kind = "beeswarm",
-  show_numbers = FALSE,
-  max_display = 15
-) +
-  scale_y_discrete(labels = vars_label) +
-  theme_classic() +
-  plot_theme
-
-ggarrange(
-  shap_imp_bar_xgb,
-  shap_imp_bee_xgb +
-    rremove("y.axis") +
-    rremove("y.text") +
-    rremove("y.ticks"),
-  labels = "AUTO",
-  ncol = 2,
+ggpubr::ggarrange(
+  ml_group_cal,
+  md_group_cal,
   nrow = 1
 )
 
-# ---------------------------------------------------------------------------- #
-## Dependence plots ------------------------------------------------------------
-# ---------------------------------------------------------------------------- #
-dep_plot <- function(var, shap = shap_xgb, col = "dmg_sex_@_Male", x_lim = NULL) {
-  if (is.null(x_lim)) {
-    x_lim <- c(min(shap$X[var], na.rm = TRUE), max(shap$X[var], na.rm = TRUE))
-  }
-  shap$X$`dmg_sex_@_Male` <- factor(
-    ifelse(shap$X$`dmg_sex_@_Male` == 1, "Male", "Female")
-  )
-  sv_dependence(
-    shap,
-    v = var,
-    color_var = col,
-    alpha = 0.5,
-    interactions = FALSE
-  ) -> dp_line_1
+ggsave(filename = file.path("export","fig2.pdf"), plot = ggplot2::last_plot(), 
+       width = 35, height = 20, dpi = 300, units = "cm", bg = "white")
 
-  sv_dependence(
-    shap,
-    v = var,
-    color_var = NULL,
-    alpha = 0.5,
-    interactions = TRUE
-  ) -> dps_int_line_1
+# ============================================================================ #
+# DCA ---------------------------------------------------------
+# ============================================================================ #
 
-  dp_line_1 +
-    # scale_color_brewer(palette = color_pal) +
-    geom_line(data = dps_int_line_1$data, color = "black", linewidth = 1) +
-    coord_cartesian(xlim = x_lim) +
-    labs(x = label_get(var), color = "Sex") +
-    theme_classic(base_size = 14) +
-    plot_theme +
-    theme(legend.position = "bottom")
-}
+dc_plot_df <- dcurves::dca(
+  outcome_num ~ md_score_mean +
+    ml_pred +
+    med_post_hosp_n_antipsychotics,
+  data = analysis_df,
+  as_probability = c("med_post_hosp_n_antipsychotics")
+) %>%
+  standardized_net_benefit() %>%
+  as_tibble() %>%
+  mutate(
+    label = factor(
+      case_when(
+        label == "md_score_mean" ~ "Psychiatrists ratings",
+        label == "ml_pred" ~ "Model predictions",
+        label == "med_post_hosp_n_antipsychotics" ~ "Post-discharge antipsychotic (count)",
+        label == "Treat All" ~ "Assume everyone will rehospitalized",
+        label == "Treat None" ~ "Assume no one will rehospitalized",
+        TRUE ~ label
+      ),
+      levels = c(
+        "Model predictions",
+        "Psychiatrists ratings",
+        "Post-discharge antipsychotic (count)",
+        "Assume everyone will rehospitalized",
+        "Assume no one will rehospitalized"
+      )
+    ),
+    inx = as.numeric(label)
+  ) %>%
+  dplyr::filter(!is.na(standardized_net_benefit))
 
-# ---------------------------------------------------------------------------- #
-## Figures ---------------------------------------------------------------------
-# ---------------------------------------------------------------------------- #
-ggarrange(
-  ggarrange(
-    shap_imp_bar_xgb,
-    shap_imp_bee_xgb +
-      rremove("y.axis") +
-      rremove("y.text") +
-      rremove("y.ticks"),
-    labels = "AUTO",
-    ncol = 2,
-    nrow = 1
-  ),
-  ggarrange(
-    dep_plot("adms_age"),
-    dep_plot("adms_length", x_lim = c(0, 100)),
-    labels = c("C", "D"),
-    common.legend = TRUE,
-    legend = "bottom",
-    ncol = 2,
-    nrow = 1
-  ),
-  nrow = 2,
-  font.label = list(size = 20, color = "black", face = "bold")
-)
+dc_plot_df %>%
+  ggplot(aes(x = threshold, y = standardized_net_benefit, color = label)) +
+  # geom_area(
+  #   data = dc_plot_df %>%
+  #     filter(
+  #       label %in%
+  #         c("Penalized Logistic Regression", "XGBoost", "Neural Network")
+  #     ),
+  #   aes(fill = label, group = label),
+  #   alpha = 0.5,
+  #   position = 'identity'
+  # ) +
+  geom_line(aes(linetype = label), linewidth = 1) +
+  scale_linetype_manual(
+    values = c("solid", "solid", "solid", "solid", "solid", "solid")
+  ) +
+  coord_equal(ylim = c(-0.05, 1.02), xlim = c(-0.05, 1.02)) +
+  geom_point(aes(x = 0.25, y = 1.05 - 0.05 * inx), shape = 15, size = 3) +
+  geom_text(
+    aes(x = 0.3, y = 1.05 - 0.05 * inx, label = label, size = 15),
+    color = "black",
+    hjust = 0,
+    check_overlap = T
+  ) +
+  scale_x_continuous(
+    labels = scales::percent_format(accuracy = 1),
+    sec.axis = sec_axis(
+      ~.,
+      name = "Benefit:Cost Ratio",
+      breaks = c(0.05, 0.25, 0.5, 0.75, 0.95),
+      labels = c('1/19', '1/3', '1/1', '3/1', '19/1')
+    )
+  ) +
+  labs(
+    x = "Threshold Probability",
+    y = "Standardized Net Benefit",
+    color = ""
+  ) +
+  theme_bw() +
+  plot_theme +
+  scale_color_brewer(palette = color_pal) +
+  theme(legend.position = "none")
+
 
 ggsave(
-  filename = file.path("export", "fig2.pdf"),
+  filename = file.path("export", "fig3.pdf"),
   plot = ggplot2::last_plot(),
-  width = 40,
-  height = 26,
+  width = 20,
+  height = 20,
   dpi = 300,
   units = "cm",
   bg = "white"

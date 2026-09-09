@@ -29,10 +29,32 @@ app_server <- function(predictor_spec) {
     active_session_user <- reactiveVal(NULL)
     screen <- reactiveVal("home")
     login_error <- reactiveVal(NULL)
+    assessment_warning <- reactiveVal(NULL)
+    assessment_touched <- reactiveVal(FALSE)
+    case_started_at <- reactiveVal(NULL)
 
     active_user <- reactive({
       active_session_user()
     })
+
+    has_active_case <- function() {
+      isolate(
+        !is.null(app_state$user) &&
+          !is.null(app_state$patients) &&
+          app_state$current_idx >= 1 &&
+          app_state$current_idx <= app_state$total_patients
+      )
+    }
+
+    reset_case_timer_after_flush <- function() {
+      session$onFlushed(function() {
+        if (has_active_case()) {
+          case_started_at(Sys.time())
+        } else {
+          case_started_at(NULL)
+        }
+      }, once = TRUE)
+    }
 
     load_app_data <- function() {
       patients <- load_patient_data()
@@ -59,6 +81,9 @@ app_server <- function(predictor_spec) {
       app_state$user_rankings <- empty_user_rankings()
       app_state$resume_file <- NA_character_
       login_error(NULL)
+      assessment_warning(NULL)
+      assessment_touched(FALSE)
+      case_started_at(NULL)
     }
 
     start_session_for_user <- function(user) {
@@ -80,7 +105,10 @@ app_server <- function(predictor_spec) {
     login_reviewer <- function(user) {
       user <- start_session_for_user(user)
       app_state$current_idx <- get_resume_position(app_state$patients$id, app_state$user_rankings)
+      assessment_warning(NULL)
+      assessment_touched(FALSE)
       screen("review")
+      reset_case_timer_after_flush()
       showNotification(paste("Signed in as", user$display_name[[1]]), type = "message")
     }
 
@@ -91,6 +119,15 @@ app_server <- function(predictor_spec) {
       }
 
       p(class = "text-muted mb-3", "Choose your assigned user name to begin or resume your ranking file.")
+    })
+
+    output$assessment_validation_message <- renderUI({
+      warning <- assessment_warning()
+      if (is.null(warning) || !nzchar(warning)) {
+        return(NULL)
+      }
+
+      div(class = "alert alert-warning py-2 mb-3", warning)
     })
 
     output$main_ui <- renderUI({
@@ -130,6 +167,9 @@ app_server <- function(predictor_spec) {
     observeEvent(input$btn_home, {
       screen("home")
       login_error(NULL)
+      assessment_warning(NULL)
+      assessment_touched(FALSE)
+      case_started_at(NULL)
     })
 
     observeEvent(input$btn_change_user, {
@@ -158,18 +198,42 @@ app_server <- function(predictor_spec) {
       req(user, app_state$patients)
       app_state$user <- user
 
-      pred <- input$prediction_input
-      if (!valid_rating_value(pred)) {
-        showNotification("Please select a valid probability between 0 and 100.", type = "error")
+      if (!isTRUE(assessment_touched())) {
+        warning <- "Please adjust the probability estimate before saving this patient."
+        assessment_warning(warning)
+        showNotification(warning, type = "warning")
         return(FALSE)
       }
 
+      pred <- input$prediction_input
+      if (!valid_rating_value(pred)) {
+        warning <- "Please select a valid probability between 0 and 100."
+        assessment_warning(warning)
+        showNotification(warning, type = "error")
+        return(FALSE)
+      }
+
+      assessment_warning(NULL)
       current_patient_id <- app_state$patients$id[app_state$current_idx]
+      started_at <- case_started_at()
+      saved_at <- Sys.time()
+      elapsed_seconds <- if (
+        is.null(started_at) ||
+          length(started_at) == 0 ||
+          all(is.na(started_at))
+      ) {
+        NA_real_
+      } else {
+        as.numeric(difftime(saved_at, started_at, units = "secs"))
+      }
       app_state$user_rankings <- update_user_case_rating(
         user = user,
         case_id = current_patient_id,
-        rating_value = round1(as.numeric(pred) / 100),
-        rankings = app_state$user_rankings
+        rating_value = round_rating(as.numeric(pred) / 100),
+        rankings = app_state$user_rankings,
+        case_started_at = started_at,
+        case_saved_at = saved_at,
+        time_to_rating_seconds = elapsed_seconds
       )
 
       if (advance_after_save) {
@@ -180,6 +244,11 @@ app_server <- function(predictor_spec) {
 
     observeEvent(input$btn_save_next, {
       save_current_rating(advance_after_save = TRUE)
+    })
+
+    observeEvent(input$probability_touched, {
+      assessment_touched(TRUE)
+      assessment_warning(NULL)
     })
 
     observeEvent(input$btn_previous, {
@@ -202,7 +271,10 @@ app_server <- function(predictor_spec) {
 
     observeEvent(app_state$current_idx, {
       req(app_state$user, app_state$patients)
+      assessment_warning(NULL)
+      assessment_touched(FALSE)
       if (app_state$current_idx > app_state$total_patients) {
+        case_started_at(NULL)
         return()
       }
       patient_id <- app_state$patients$id[app_state$current_idx]
@@ -210,6 +282,7 @@ app_server <- function(predictor_spec) {
       slider_value <- ifelse(is.na(saved_prediction), 50, saved_prediction * 100)
       session$onFlushed(function() {
         updateSliderInput(session, "prediction_input", value = slider_value)
+        case_started_at(Sys.time())
       }, once = TRUE)
     })
 
@@ -218,20 +291,26 @@ app_server <- function(predictor_spec) {
       app_state$current_idx <- max(1, app_state$total_patients)
     })
 
+    close_reviewer_app <- function(result = NA_character_) {
+      # Ask the browser to close while the websocket is still alive, then stop
+      # Shiny shortly after the flush so Rscript can return to the .bat launcher.
+      session$sendCustomMessage("closeAppWindow", list())
+      session$onFlushed(function() {
+        later::later(function() {
+          try(session$close(), silent = TRUE)
+          stopApp(result)
+        }, delay = 0.75)
+      }, once = TRUE)
+      TRUE
+    }
+
     save_and_exit <- function() {
       user <- active_user()
       req(user)
 
-      if (!is.null(app_state$patients) && app_state$current_idx <= app_state$total_patients) {
-        if (!isTRUE(save_current_rating(advance_after_save = FALSE))) {
-          return(FALSE)
-        }
-      }
-
       export_data <- build_ranking_export(user, app_state$user_rankings)
       if (nrow(export_data) == 0) {
-        showNotification("There are no rankings to save yet.", type = "error")
-        return(FALSE)
+        return(close_reviewer_app())
       }
 
       save_path <- tryCatch(
@@ -273,16 +352,7 @@ app_server <- function(predictor_spec) {
         duration = 4
       )
 
-      # Ask the browser to close while the websocket is still alive, then stop
-      # Shiny shortly after the flush so Rscript can return to the .bat launcher.
-      session$sendCustomMessage("closeAppWindow", list())
-      session$onFlushed(function() {
-        later::later(function() {
-          try(session$close(), silent = TRUE)
-          stopApp(saved_path)
-        }, delay = 0.75)
-      }, once = TRUE)
-      TRUE
+      close_reviewer_app(saved_path)
     }
 
     observeEvent(input$btn_exit_program, {

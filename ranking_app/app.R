@@ -42,6 +42,8 @@ ui <- fluidPage(
   title = "Psychiatric Readmission Rating",
   clinical_app_styles(),
   exit_shutdown_script(),
+  raw_data_details_script(),
+  assessment_slider_touch_script(),
   uiOutput("main_ui")
 )
 

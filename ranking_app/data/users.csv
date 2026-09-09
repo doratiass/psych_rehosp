@@ -1,0 +1,4 @@
+user_id,display_name,user_file_name,role,active
+amir,Amir Knaani,amir,reviewer,TRUE
+idan_h,Idan Heks,idan_h,reviewer,TRUE
+maya,Maya,maya,reviewer,TRUE

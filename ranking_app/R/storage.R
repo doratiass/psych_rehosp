@@ -42,6 +42,18 @@ USER_RANKING_COLUMNS <- c(
   "case_id",
   "rating",
   "timestamp",
+  "case_started_at",
+  "case_saved_at",
+  "time_to_rating_seconds",
+  "notes"
+)
+
+USER_RANKING_REQUIRED_COLUMNS <- c(
+  "user_display_name",
+  "user_file_name",
+  "case_id",
+  "rating",
+  "timestamp",
   "notes"
 )
 
@@ -59,6 +71,18 @@ csv_locale <- function(tz = "UTC") {
 
 round1 <- function(x) {
   if (is.numeric(x)) round(x, 1) else x
+}
+
+round_rating <- function(x) {
+  round(suppressWarnings(as.numeric(x)), 3)
+}
+
+optional_iso_timestamp <- function(time) {
+  if (is.null(time) || length(time) == 0 || all(is.na(time))) {
+    return(NA_character_)
+  }
+
+  iso_timestamp(time[[1]])
 }
 
 round_numeric_columns <- function(data) {
@@ -81,9 +105,9 @@ sanitize_username <- function(display_name) {
 normalize_user_id <- sanitize_username
 
 local_user_record <- function(
-    display_name,
-    user_file_name = sanitize_username(display_name),
-    user_id = user_file_name
+  display_name,
+  user_file_name = sanitize_username(display_name),
+  user_id = user_file_name
 ) {
   display_name <- stringr::str_squish(as.character(display_name %||% ""))
   user_file_name <- sanitize_username(user_file_name)
@@ -321,6 +345,9 @@ empty_user_rankings <- function() {
     case_id = character(),
     rating = numeric(),
     timestamp = character(),
+    case_started_at = character(),
+    case_saved_at = character(),
+    time_to_rating_seconds = numeric(),
     notes = character()
   )
 }
@@ -363,8 +390,13 @@ coerce_user_rankings <- function(rankings, user = NULL) {
         as.character(.data$user_file_name),
         default_file_name
       )),
-      rating = round1(suppressWarnings(as.numeric(.data$rating))),
+      rating = round_rating(.data$rating),
       timestamp = as.character(.data$timestamp),
+      case_started_at = as.character(.data$case_started_at),
+      case_saved_at = as.character(.data$case_saved_at),
+      time_to_rating_seconds = suppressWarnings(as.numeric(
+        .data$time_to_rating_seconds
+      )),
       notes = as.character(.data$notes)
     ) %>%
     transmute(
@@ -373,6 +405,9 @@ coerce_user_rankings <- function(rankings, user = NULL) {
       case_id = as.character(.data$case_id),
       rating = .data$rating,
       timestamp = .data$timestamp,
+      case_started_at = .data$case_started_at,
+      case_saved_at = .data$case_saved_at,
+      time_to_rating_seconds = .data$time_to_rating_seconds,
       notes = as.character(.data$notes)
     ) %>%
     filter(!is.na(.data$case_id), .data$case_id != "", !is.na(.data$rating)) %>%
@@ -418,12 +453,15 @@ read_user_rankings <- function(user, paths = PATHS) {
 }
 
 update_user_case_rating <- function(
-    user,
-    case_id,
-    rating_value,
-    notes = NA_character_,
-    rankings = empty_user_rankings(),
-    paths = PATHS
+  user,
+  case_id,
+  rating_value,
+  notes = NA_character_,
+  rankings = empty_user_rankings(),
+  paths = PATHS,
+  case_started_at = NA,
+  case_saved_at = Sys.time(),
+  time_to_rating_seconds = NA_real_
 ) {
   rating_value <- suppressWarnings(as.numeric(rating_value))
   if (is.na(rating_value) || rating_value < 0 || rating_value > 1) {
@@ -432,7 +470,28 @@ update_user_case_rating <- function(
       call. = FALSE
     )
   }
-  rating_value <- round1(rating_value)
+  rating_value <- round_rating(rating_value)
+  saved_at <- case_saved_at %||% Sys.time()
+  elapsed_seconds <- suppressWarnings(as.numeric(
+    first_or_default(time_to_rating_seconds, NA_real_)
+  ))
+  if (
+    is.na(elapsed_seconds) &&
+      !is.null(case_started_at) &&
+      length(case_started_at) > 0 &&
+      !all(is.na(case_started_at)) &&
+      length(saved_at) > 0 &&
+      !all(is.na(saved_at))
+  ) {
+    elapsed_seconds <- as.numeric(difftime(
+      saved_at[[1]],
+      case_started_at[[1]],
+      units = "secs"
+    ))
+  }
+  if (!is.na(elapsed_seconds)) {
+    elapsed_seconds <- max(elapsed_seconds, 0)
+  }
 
   force(paths)
   user <- as_local_user(user)
@@ -443,7 +502,10 @@ update_user_case_rating <- function(
     user_file_name = user$user_file_name[[1]],
     case_id = as.character(case_id[[1]]),
     rating = rating_value,
-    timestamp = iso_timestamp(),
+    timestamp = optional_iso_timestamp(saved_at),
+    case_started_at = optional_iso_timestamp(case_started_at),
+    case_saved_at = optional_iso_timestamp(saved_at),
+    time_to_rating_seconds = elapsed_seconds,
     notes = as.character(notes %||% NA_character_)
   )
 
@@ -549,7 +611,15 @@ candidate_ranking_files <- function(user, paths = PATHS) {
 }
 
 validate_ranking_file <- function(df, user = NULL) {
-  missing <- setdiff(USER_RANKING_COLUMNS, names(df))
+  df <- as_tibble(df)
+  if ("rating_value" %in% names(df) && !"rating" %in% names(df)) {
+    df$rating <- df$rating_value
+  }
+  if ("saved_at" %in% names(df) && !"timestamp" %in% names(df)) {
+    df$timestamp <- df$saved_at
+  }
+
+  missing <- setdiff(USER_RANKING_REQUIRED_COLUMNS, names(df))
   if (length(missing) > 0) {
     return(list(
       valid = FALSE,
@@ -557,7 +627,7 @@ validate_ranking_file <- function(df, user = NULL) {
     ))
   }
 
-  coerced <- coerce_user_rankings(as_tibble(df), user)
+  coerced <- coerce_user_rankings(df, user)
   if (!is.null(user) && nrow(coerced) > 0) {
     expected <- as_local_user(user)$user_file_name[[1]]
     mismatched <- coerced %>%
@@ -653,6 +723,9 @@ build_ranking_export <- function(user, rankings) {
       case_id = .data$case_id,
       rating = .data$rating,
       timestamp = .data$timestamp,
+      case_started_at = .data$case_started_at,
+      case_saved_at = .data$case_saved_at,
+      time_to_rating_seconds = .data$time_to_rating_seconds,
       notes = .data$notes
     )
 }
@@ -704,5 +777,3 @@ save_ranking_export <- function(user, rankings, path) {
   readr::write_csv(export_data, path, na = "")
   invisible(normalizePath(path, winslash = "/", mustWork = FALSE))
 }
-
-

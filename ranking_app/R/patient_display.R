@@ -24,8 +24,8 @@ PREDICTOR_CONFIG <- tribble(
   ~field_name                                                    , ~type         , ~input_kind     , ~label                                  , ~display_label           , ~section                                 , ~subsection                 , ~description                                                                                       , ~min , ~max , ~step , ~plausible_min , ~plausible_max , ~example_value       , ~default_value , ~display_values                                                                                    , ~display_labels                                                                                             , ~display_to_model                                                       , ~display_order ,
 
   # === Admission ===
-  "adms_age"                                                     , "numeric"     , "numeric"       , "Age at admission (Years)"              , "Age"                    , "Admission"                              , "Admission characteristics" , "Patient's age at the time of the index admission in years."                                       ,    0 ,  120 , 1     , 18             ,             65 , "24"                 , NA_character_  , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    , NA_real_       ,
-  "adms_length"                                                  , "numeric"     , "integer"       , "Length of stay (Days)"                 , "LOS"                    , "Admission"                              , "Admission characteristics" , "Total duration of the index hospital admission in days."                                          ,    0 , NA   , 1     ,  0             ,            800 , "14"                 , NA_character_  , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    , NA_real_       ,
+  "adms_age"                                                     , "numeric"     , "numeric"       , "Age at admission (Years)"              , "Age"                    , "Demographics and Mental Health history" , "Demographic profile"       , "Patient's age at the time of the index admission in years."                                       ,    0 ,  120 , 1     , 18             ,             65 , "24"                 , NA_character_  , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    , NA_real_       ,
+  "adms_length"                                                  , "numeric"     , "integer"       , "Length of stay (Days)"                 , "Length of stay"         , "Admission"                              , "Admission characteristics" , "Total duration of the index hospital admission in days."                                          ,    0 , NA   , 1     ,  0             ,            800 , "14"                 , NA_character_  , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    , NA_real_       ,
   "adms_time"                                                    , "numeric"     , "numeric"       , "Time of admission (Hour)"              , "Admit Hour"             , "Admission"                              , "Admission characteristics" , "Hour of the day when the patient was admitted (0-23)."                                            , NA   , NA   , 1     ,  0             ,             24 , "3"                  , NA_character_  , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    , NA_real_       ,
   "adms_department"                                              , "categorical" , "select"        , "Admission department"                  , "Admit Dept"             , "Admission"                              , "Admission characteristics" , "The hospital department to which the patient was initially admitted."                             , NA   , NA   , NA    , NA             , NA             , "Psychiatric ward"   , NA_character_  , list(c("", "Psychiatric ward", "Internal Medicine", "Other"))                                      , list(c("Select...", "Psychiatric ward", "Internal Medicine", "Other"))                                      , list(c("unknown", "Mental.health", "Internal.medicine", "other"))       , NA_real_       ,
   "adms_ref"                                                     , "categorical" , "select"        , "Admission referral source"             , "Referral Source"        , "Admission"                              , "Admission characteristics" , "The setting or authority that referred the patient for admission (e.g., ER, court order)."        , NA   , NA   , NA    , NA             , NA             , "ER"                 , NA_character_  , list(c("", "ER", "Other hospital / court referral", "Other"))                                      , list(c("Select...", "ER", "Other hospital / court referral", "Other"))                                      , list(c("unknown", "ER", "other", "Other"))                              , NA_real_       ,
@@ -57,13 +57,13 @@ PREDICTOR_CONFIG <- tribble(
   "labs_hosp_val_ren_02_urea"                                    , "numeric"     , "numeric"       , "Urea / BUN (mg/dL)"                    , "Urea"                   , "In hospital data"                       , "Lab tests"                 , "Blood urea nitrogen or serum urea level measured during admission (mg/dL)."                       ,    0 , NA   , 0.1   ,  1             ,            200 , "28"                 , NA_character_  , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    , NA_real_       ,
 
   # === Discharge Medications ===
-  "med_post_hosp_fga"                                            , "numeric"     , "integer"       , "1st-generation antipsychotics (n)"     , "FGA"                    , "Discharge medications"                  , "Post-discharge medication" , "Number of first-generation (typical) antipsychotics prescribed at or after discharge."            ,    0 , NA   , 1     ,  0             ,              3 , "0"                  , NA_character_  , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    ,              3 ,
-  "med_post_hosp_sga"                                            , "numeric"     , "integer"       , "2nd-generation antipsychotics (n)"     , "SGA"                    , "Discharge medications"                  , "Post-discharge medication" , "Number of second-generation (atypical) antipsychotics prescribed at or after discharge."          ,    0 , NA   , 1     ,  0             ,              3 , "1"                  , NA_character_  , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    ,              4 ,
-  "med_post_hosp_none"                                           , "numeric"     , "binary_toggle" , "No post-discharge psychiatric meds"    , "No Post-d/c Meds"       , "Discharge medications"                  , "Post-discharge medication" , "Indicates if the patient did not purchase or receive any psychiatric medications post-discharge." , NA   , NA   , NA    , NA             , NA             , "1"                  , "1"            , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    ,              1 ,
-  "med_post_hosp_n_inj"                                          , "numeric"     , "integer"       , "Long-acting injectables (n)"           , "LAI"                    , "Discharge medications"                  , "Post-discharge medication" , "Number of long-acting injectable (LAI) psychiatric medications prescribed."                       ,    0 , NA   , 1     ,  0             ,             25 , "0"                  , NA_character_  , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    ,              7 ,
-  "med_post_hosp_n_antipsychotics"                               , "numeric"     , "integer"       , "Total antipsychotics prescribed (n)"   , "Total Antipsychotics"   , "Discharge medications"                  , "Post-discharge medication" , "Total number of distinct antipsychotic medications prescribed post-discharge."                    ,    0 , NA   , 1     ,  0             ,              5 , "1"                  , NA_character_  , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    ,              2 ,
-  "med_post_hosp_diazepines_oxazepines_thiazepines_and_oxepines" , "numeric"     , "integer"       , "Benzodiazepines / Z-drugs (n)"         , "BZDs/Z-drugs"           , "Discharge medications"                  , "Post-discharge medication" , "Number of prescribed diazepines, oxazepines, thiazepines, and oxepines."                          ,    0 , NA   , 1     ,  0             ,             50 , "0"                  , NA_character_  , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    ,              5 ,
-  "med_post_hosp_thioxanthene_derivatives"                       , "numeric"     , "integer"       , "Thioxanthene derivatives (n)"          , "Thioxanthenes"          , "Discharge medications"                  , "Post-discharge medication" , "Number of thioxanthene derivative medications prescribed."                                        ,    0 , NA   , 1     ,  0             ,             15 , "0"                  , NA_character_  , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    ,              6
+  "med_post_hosp_fga"                                            , "numeric"     , "integer"       , "1st-generation antipsychotic types"    , "FGA medication types"   , "Discharge medications"                  , "Post-discharge medication" , "Number of first-generation (typical) antipsychotic medication types prescribed at or after discharge." ,    0 , NA   , 1     ,  0             ,              3 , "0"                  , NA_character_  , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    ,              3 ,
+  "med_post_hosp_sga"                                            , "numeric"     , "integer"       , "2nd-generation antipsychotic types"    , "SGA medication types"   , "Discharge medications"                  , "Post-discharge medication" , "Number of second-generation (atypical) antipsychotic medication types prescribed at or after discharge." ,    0 , NA   , 1     ,  0             ,              3 , "1"                  , NA_character_  , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    ,              4 ,
+  "med_post_hosp_none"                                           , "numeric"     , "binary_toggle" , "No post-discharge psychiatric meds"    , "No psychiatric medications post-discharge", "Discharge medications"           , "Post-discharge medication" , "Indicates if the patient did not purchase or receive any psychiatric medications post-discharge." , NA   , NA   , NA    , NA             , NA             , "1"                  , "1"            , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    ,              1 ,
+  "med_post_hosp_n_inj"                                          , "numeric"     , "integer"       , "Long-acting injectable medication types" , "LAI medication types" , "Discharge medications"                  , "Post-discharge medication" , "Number of long-acting injectable (LAI) psychiatric medication types prescribed."                  ,    0 , NA   , 1     ,  0             ,             25 , "0"                  , NA_character_  , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    ,              7 ,
+  "med_post_hosp_n_antipsychotics"                               , "numeric"     , "integer"       , "Distinct antipsychotics prescribed"    , "Distinct antipsychotics", "Discharge medications"                  , "Post-discharge medication" , "Total number of distinct antipsychotic medications prescribed post-discharge."                    ,    0 , NA   , 1     ,  0             ,              5 , "1"                  , NA_character_  , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    ,              2 ,
+  "med_post_hosp_diazepines_oxazepines_thiazepines_and_oxepines" , "numeric"     , "integer"       , "Benzodiazepine / Z-drug medication types", "BZD/Z-drug medication types", "Discharge medications"                , "Post-discharge medication" , "Number of prescribed diazepine, oxazepine, thiazepine, and oxepine medication types."             ,    0 , NA   , 1     ,  0             ,             50 , "0"                  , NA_character_  , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    ,              5 ,
+  "med_post_hosp_thioxanthene_derivatives"                       , "numeric"     , "integer"       , "Thioxanthene derivative medication types", "Thioxanthene medication types", "Discharge medications"              , "Post-discharge medication" , "Number of thioxanthene derivative medication types prescribed."                                   ,    0 , NA   , 1     ,  0             ,             15 , "0"                  , NA_character_  , NULL                                                                                               , NULL                                                                                                        , NULL                                                                    ,              6
 )
 
 SECTION_PREFIX_RULES <- tribble(
@@ -72,19 +72,171 @@ SECTION_PREFIX_RULES <- tribble(
   "visit_type_"        , "Past medical history (pre-index admission)"    , "Prior healthcare utilization"                   , "count"                     , NA_character_,
   "labs_val_"          , "Past medical history (pre-index admission)"    , "Prior laboratory results"                       , "numeric"                   , NA_character_,
   "med_out_time_"      , "Past medical history (pre-index admission)"    , "Prior outpatient medication exposure"           , "prior_medication_time"     , "No prior purchase recorded",
-  "diag_"              , "Index admission"                              , "Diagnoses during index admission"               , "diagnosis_presence"        , "No",
+  "diag_facility_"     , "Index admission"                              , "Admission characteristics and diagnoses"        , "dummy_category"            , "No",
+  "adms_department_"   , "Index admission"                              , "Admission characteristics and diagnoses"        , "dummy_category"            , "No",
+  "adms_ref_"          , "Index admission"                              , "Admission characteristics and diagnoses"        , "dummy_category"            , "No",
+  "adms_release_"      , "Index admission"                              , "Admission characteristics and diagnoses"        , "dummy_category"            , "No",
+  "diag_"              , "Index admission"                              , "Admission characteristics and diagnoses"        , "diagnosis_presence"        , "No",
   "labs_hosp_val_"     , "Index admission"                              , "Laboratory results during index admission"      , "numeric"                   , NA_character_,
   "med_in_hosp_"       , "Index admission"                              , "Medications during index admission"             , "count"                     , NA_character_,
-  "img_in_"            , "Index admission"                              , "Imaging during index admission"                 , "count"                     , NA_character_
+  "img_in_"            , "Index admission"                              , "Imaging during index admission"                 , "count"                     , NA_character_,
+  "dmg_"               , "Demographics"                                 , "Demographic profile"                            , "demographic"               , NA_character_
 )
 
+DUMMY_DISPLAY_PREFIXES <- tribble(
+  ~prefix                  , ~label,
+  "diag_facility_"         , "Facility",
+  "dmg_birth_date_month_"  , "Birth date month",
+  "dmg_birth_date_dow_"    , "Birth date day of week",
+  "dmg_birth_place_"       , "Birth place",
+  "dmg_immigration_"       , "Immigration",
+  "dmg_residency_"         , "Residency",
+  "dmg_periphery_"         , "Periphery",
+  "dmg_sector_"            , "Sector",
+  "dmg_status_"            , "Status",
+  "dmg_ses_"               , "SES",
+  "dmg_sex_"               , "Sex",
+  "adms_department_"       , "Department",
+  "adms_ref_"              , "Referral",
+  "adms_release_"          , "Release"
+)
+
+INDEX_ADMISSION_OVERVIEW_SUBSECTION <- "Admission characteristics and diagnoses"
+
 DISPLAY_SECTION_ORDER <- c(
+  "Index admission",
   "Demographics",
   "Past medical history (pre-index admission)",
-  "Index admission",
-  "Discharge / post-discharge medications",
-  "Other"
+  "Discharge / post-discharge medications"
 )
+
+# ============================================================================ #
+# Lab Reference Ranges ---------------------------------------------------------
+# ============================================================================ #
+empty_lab_reference_ranges <- function() {
+  tibble(
+    displayed_test = character(),
+    min_normal = numeric(),
+    max_normal = numeric(),
+    lab_key = character()
+  )
+}
+
+normalize_lab_reference_label <- function(label) {
+  label <- if (is.null(label)) "" else label
+  stringr::str_to_lower(stringr::str_squish(as.character(label)))
+}
+
+LAB_REFERENCE_RANGES <- tribble(
+  ~displayed_test, ~min_normal, ~max_normal,
+  "TSH", 0.35, 4.94,
+  "Prolactin", 2.0, 25.0,
+  "Hemoglobin", 12.0, 18.0,
+  "Platelets", 150.0, 450.0,
+  "MCV", 80.0, 100.0,
+  "RDW", 11.5, 14.5,
+  "WBC", 4.5, 11.0,
+  "Neutrophils", 1.5, 8.0,
+  "Lymphocytes", 1.0, 4.8,
+  "Eosinophils", 0.0, 0.8,
+  "CRP", 0.0, 0.5,
+  "ALT", 7.0, 55.0,
+  "ALP", 40.0, 129.0,
+  "Bilirubin", 0.1, 1.2,
+  "Albumin", 3.5, 5.0,
+  "Glucose", 70.0, 100.0,
+  "Cholesterol", NA_real_, 200.0,
+  "LDL", NA_real_, 130.0,
+  "HDL", 40.0, NA_real_,
+  "Triglycerides", NA_real_, 150.0,
+  "B12", 160.0, 950.0,
+  "Creatinine", 0.6, 1.2,
+  "Urea", 7.0, 55.0,
+  "Sodium", 135.0, 145.0,
+  "Potassium", 3.4, 5.2
+)
+LAB_REFERENCE_RANGES$lab_key <- normalize_lab_reference_label(
+  LAB_REFERENCE_RANGES$displayed_test
+)
+
+load_lab_reference_ranges <- function(...) {
+  LAB_REFERENCE_RANGES
+}
+
+format_lab_reference_value <- function(value) {
+  format(
+    value,
+    trim = TRUE,
+    scientific = FALSE,
+    drop0trailing = TRUE
+  )
+}
+
+lab_reference_range_text <- function(label, lab_reference_ranges = NULL) {
+  if (is.null(lab_reference_ranges) || nrow(lab_reference_ranges) == 0) {
+    return(NULL)
+  }
+
+  lab_key <- normalize_lab_reference_label(label)
+  reference <- lab_reference_ranges %>%
+    filter(.data$lab_key == .env$lab_key) %>%
+    slice_head(n = 1)
+  if (nrow(reference) == 0) {
+    return(NULL)
+  }
+
+  min_normal <- reference$min_normal[[1]]
+  max_normal <- reference$max_normal[[1]]
+  has_min <- !is.na(min_normal)
+  has_max <- !is.na(max_normal)
+
+  if (has_min && has_max) {
+    return(as.character(glue::glue(
+      "{format_lab_reference_value(min_normal)}–{format_lab_reference_value(max_normal)}"
+    )))
+  }
+  if (has_max) {
+    return(as.character(glue::glue(
+      "≤ {format_lab_reference_value(max_normal)}"
+    )))
+  }
+  if (has_min) {
+    return(as.character(glue::glue(
+      "≥ {format_lab_reference_value(min_normal)}"
+    )))
+  }
+
+  NULL
+}
+
+lab_reference_tooltip <- function(label, lab_reference_ranges = NULL) {
+  range_text <- lab_reference_range_text(label, lab_reference_ranges)
+  if (is.null(range_text)) {
+    return(NULL)
+  }
+
+  as.character(glue::glue("Normal reference range: {range_text}"))
+}
+
+raw_data_label_span <- function(label, lab_reference_ranges = NULL) {
+  range_text <- lab_reference_range_text(label, lab_reference_ranges)
+
+  if (is.null(range_text)) {
+    return(tags$span(
+      class = "raw-data-label fw-semibold text-muted",
+      label
+    ))
+  }
+
+  tags$span(
+    class = "raw-data-label fw-semibold text-muted",
+    tags$span(class = "lab-reference-name", label),
+    tags$span(
+      class = "lab-reference-range",
+      paste("Normal:", range_text)
+    )
+  )
+}
 
 # ============================================================================ #
 # Build Predictor Specification ------------------------------------------------
@@ -226,6 +378,8 @@ build_predictor_spec <- function(predictor_names) {
     arrange(
       section,
       subsection,
+      is.na(raw_data_display_order(field_name)),
+      raw_data_display_order(field_name),
       is.na(display_order),
       display_order,
       field_name
@@ -246,6 +400,17 @@ match_display_group <- function(var_name) {
   SECTION_PREFIX_RULES[matches[which.max(nchar(SECTION_PREFIX_RULES$prefix[matches]))], ]
 }
 
+match_dummy_display_prefix <- function(field) {
+  matches <- which(startsWith(field, DUMMY_DISPLAY_PREFIXES$prefix))
+  if (length(matches) == 0) {
+    return(NULL)
+  }
+
+  DUMMY_DISPLAY_PREFIXES[
+    matches[which.max(nchar(DUMMY_DISPLAY_PREFIXES$prefix[matches]))],
+  ]
+}
+
 normalize_legacy_section <- function(section) {
   section <- section %||% "Other"
 
@@ -255,6 +420,36 @@ normalize_legacy_section <- function(section) {
     section == "In hospital data" ~ "Index admission",
     section == "Discharge medications" ~ "Discharge / post-discharge medications",
     TRUE ~ section
+  )
+}
+
+normalize_display_subsection <- function(field, section, subsection) {
+  rule <- match_display_group(field)
+  subsection <- if (!is.null(rule)) {
+    rule$subsection[[1]]
+  } else {
+    subsection %||% "Other"
+  }
+
+  if (
+    identical(section, "Index admission") &&
+      subsection %in% c("Admission characteristics", "Diagnoses during index admission")
+  ) {
+    return(INDEX_ADMISSION_OVERVIEW_SUBSECTION)
+  }
+
+  subsection
+}
+
+raw_data_display_order <- function(field) {
+  case_when(
+    startsWith(field, "diag_facility_") ~ 1,
+    field == "adms_department" | startsWith(field, "adms_department_") ~ 2,
+    field == "adms_ref" | startsWith(field, "adms_ref_") ~ 3,
+    field == "adms_release" | startsWith(field, "adms_release_") ~ 4,
+    field == "adms_length" ~ 5,
+    startsWith(field, "diag_") ~ 100,
+    TRUE ~ NA_real_
   )
 }
 
@@ -295,16 +490,10 @@ apply_display_grouping <- function(spec) {
           normalize_legacy_section(current_section)
         }
       ),
-      subsection = purrr::map2_chr(
-        field_name,
-        subsection,
-        function(field, current_subsection) {
-          rule <- match_display_group(field)
-          if (!is.null(rule)) {
-            return(rule$subsection[[1]])
-          }
-
-          current_subsection %||% "Other"
+      subsection = purrr::pmap_chr(
+        list(field_name, section, subsection),
+        function(field, current_section, current_subsection) {
+          normalize_display_subsection(field, current_section, current_subsection)
         }
       ),
       display_label = purrr::map2_chr(
@@ -329,9 +518,11 @@ clean_variable_label <- function(field, fallback_label = NULL) {
 
   switch(
     rule$formatter_type[[1]],
-    prior_diagnosis_time = glue("Time since prior {diagnosis_concept_label(stem)} diagnosis"),
-    prior_medication_time = glue("Time since last outpatient {medication_class_label(stem)} purchase"),
-    diagnosis_presence = glue("{stringr::str_to_sentence(diagnosis_concept_label(stem))} diagnosis during admission"),
+    prior_diagnosis_time = display_label_for_binary_presence(field),
+    prior_medication_time = display_label_for_binary_presence(field),
+    diagnosis_presence = dummy_field_to_display_label(field, fallback_label),
+    dummy_category = dummy_field_to_display_label(field, fallback_label),
+    demographic = readable_demographic_label(field, fallback_label, stem_label),
     count = count_variable_label(prefix, stem, stem_label),
     numeric = stem_label,
     fallback_label %||% stem_label
@@ -354,8 +545,9 @@ clean_display_stem <- function(stem) {
 clean_display_word <- function(word) {
   lower_word <- tolower(word)
   acronyms <- c(
-    "alt", "ast", "bun", "cbc", "crp", "egfr", "ggt", "hdl", "hba1c",
-    "ldl", "mch", "mchc", "mcv", "pt", "ptt", "rdw", "rbc", "tsh", "wbc"
+    "alt", "ast", "bun", "cbc", "crp", "egfr", "er", "fga", "ggt", "hdl",
+    "hba1c", "lai", "ldl", "mch", "mchc", "mcv", "pt", "ptt", "rdw", "rbc",
+    "ses", "sga", "tsh", "wbc"
   )
 
   if (lower_word %in% acronyms) {
@@ -367,6 +559,7 @@ clean_display_word <- function(word) {
 
 diagnosis_concept_label <- function(stem) {
   labels <- c(
+    adhd = "ADHD",
     mood = "mood disorder",
     organic_cognitive = "organic cognitive disorder",
     psychosis_non_organic = "non-organic psychosis",
@@ -380,6 +573,50 @@ diagnosis_concept_label <- function(stem) {
   }
 
   tolower(clean_display_stem(stem))
+}
+
+capitalize_first <- function(value) {
+  if (is.na(value) || !nzchar(value)) {
+    return(value)
+  }
+
+  paste0(toupper(substr(value, 1, 1)), substr(value, 2, nchar(value)))
+}
+
+strip_dummy_truth_suffix <- function(stem) {
+  stringr::str_remove(stem, "_(true|yes|present|1)$")
+}
+
+dummy_field_to_display_label <- function(field, existing_label = NULL) {
+  dummy_prefix <- match_dummy_display_prefix(field)
+  if (!is.null(dummy_prefix)) {
+    stem <- stringr::str_remove(field, paste0("^", dummy_prefix$prefix[[1]]))
+    category <- clean_display_stem(strip_dummy_truth_suffix(stem))
+    return(glue("{dummy_prefix$label[[1]]} - {category}"))
+  }
+
+  if (startsWith(field, "diag_")) {
+    stem <- stringr::str_remove(field, "^diag_")
+    return(capitalize_first(diagnosis_concept_label(strip_dummy_truth_suffix(stem))))
+  }
+
+  existing_label %||% field
+}
+
+is_dummy_display_field <- function(field) {
+  !is.null(match_dummy_display_prefix(field))
+}
+
+readable_demographic_label <- function(field, fallback_label = NULL, stem_label = NULL) {
+  if (is_dummy_display_field(field)) {
+    return(dummy_field_to_display_label(field, fallback_label))
+  }
+
+  if (!is.null(fallback_label) && !identical(fallback_label, field)) {
+    return(fallback_label)
+  }
+
+  stem_label %||% clean_display_stem(stringr::str_remove(field, "^dmg_"))
 }
 
 medication_class_label <- function(stem) {
@@ -397,6 +634,42 @@ medication_class_label <- function(stem) {
   }
 
   tolower(clean_display_stem(stem))
+}
+
+display_label_for_binary_presence <- function(field, row_meta = NULL) {
+  if (startsWith(field, "past_diag_time_")) {
+    stem <- stringr::str_remove(field, "^past_diag_time_")
+    return(capitalize_first(diagnosis_concept_label(stem)))
+  }
+
+  if (startsWith(field, "med_out_time_")) {
+    stem <- stringr::str_remove(field, "^med_out_time_")
+    return(capitalize_first(medication_class_label(stem)))
+  }
+
+  if (!is.null(row_meta) && "display_label" %in% names(row_meta)) {
+    return(row_meta$display_label[[1]])
+  }
+
+  field
+}
+
+raw_data_display_label <- function(field, row_meta = NULL) {
+  existing_label <- if (!is.null(row_meta) && "display_label" %in% names(row_meta)) {
+    row_meta$display_label[[1]]
+  } else {
+    NULL
+  }
+
+  if (is_dummy_display_field(field) || startsWith(field, "diag_")) {
+    return(dummy_field_to_display_label(field, existing_label))
+  }
+
+  if (startsWith(field, "past_diag_time_") || startsWith(field, "med_out_time_")) {
+    return(display_label_for_binary_presence(field, row_meta))
+  }
+
+  existing_label %||% field
 }
 
 count_variable_label <- function(prefix, stem, stem_label) {
@@ -554,6 +827,122 @@ format_diagnosis_presence <- function(value) {
   )
 }
 
+is_positive_dummy_value <- function(value) {
+  if (is_missing_display_value(value)) {
+    return(FALSE)
+  }
+
+  value_num <- suppressWarnings(as.numeric(value[[1]]))
+  if (!is.na(value_num)) {
+    return(value_num > 0)
+  }
+
+  value_chr <- tolower(stringr::str_squish(as.character(value[[1]])))
+  value_chr <- stringr::str_remove_all(value_chr, "\\.")
+  value_chr %in% c("true", "yes", "present", "other")
+}
+
+dummy_field_category_stem <- function(field) {
+  dummy_prefix <- match_dummy_display_prefix(field)
+  if (!is.null(dummy_prefix)) {
+    return(stringr::str_remove(field, paste0("^", dummy_prefix$prefix[[1]])))
+  }
+
+  if (startsWith(field, "diag_")) {
+    return(stringr::str_remove(field, "^diag_"))
+  }
+
+  field
+}
+
+is_omitted_dummy_category <- function(field) {
+  if (!is_dummy_display_field(field) && !startsWith(field, "diag_")) {
+    return(FALSE)
+  }
+
+  category <- tolower(dummy_field_category_stem(field))
+  stringr::str_detect(category, "(^|_)(unknown|missing|false|no|absent|none|na)$")
+}
+
+is_positive_only_field <- function(field, subsection = NULL) {
+  startsWith(field, "past_diag_time_") ||
+    startsWith(field, "med_out_time_") ||
+    startsWith(field, "diag_") ||
+    startsWith(field, "img_in_") ||
+    startsWith(field, "med_in_hosp_") ||
+    startsWith(field, "med_post_hosp_") ||
+    is_dummy_display_field(field)
+}
+
+is_hidden_raw_data_field <- function(field, display_label = NULL) {
+  normalized_label <- tolower(stringr::str_squish(display_label %||% ""))
+  field %in% c("adms_time", "adms_hour", "admission_hour") ||
+    normalized_label %in% c("admit hour", "admission hour", "time of admission (hour)")
+}
+
+is_positive_display_value <- function(value, field, predictor_spec = NULL) {
+  if (is_missing_display_value(value)) {
+    return(FALSE)
+  }
+
+  value_chr <- tolower(stringr::str_squish(as.character(value[[1]])))
+  value_chr <- stringr::str_remove_all(value_chr, "\\.")
+
+  if (startsWith(field, "past_diag_time_") || startsWith(field, "med_out_time_")) {
+    return(!value_chr %in% c("", "no", "false", "absent", "unknown", "none"))
+  }
+
+  if (
+    startsWith(field, "diag_") ||
+    startsWith(field, "img_in_") ||
+      startsWith(field, "med_in_hosp_") ||
+      startsWith(field, "med_post_hosp_") ||
+      is_dummy_display_field(field)
+  ) {
+    return(is_positive_dummy_value(value))
+  }
+
+  TRUE
+}
+
+should_show_raw_data_row <- function(patient_row, row_meta, predictor_spec) {
+  field <- row_meta$field_name[[1]]
+  label <- row_meta$display_label[[1]]
+  subsection <- row_meta$subsection[[1]]
+
+  if (is_hidden_raw_data_field(field, label) || is_omitted_dummy_category(field)) {
+    return(FALSE)
+  }
+
+  if (!is_positive_only_field(field, subsection)) {
+    return(TRUE)
+  }
+
+  value <- extract_field_value(patient_row, field, predictor_spec)
+  is_positive_display_value(value, field, predictor_spec)
+}
+
+should_omit_value_for_field <- function(field, subsection = NULL) {
+  is_positive_only_field(field, subsection)
+}
+
+format_raw_data_value <- function(value, field, predictor_spec = NULL) {
+  if (startsWith(field, "past_diag_time_") || startsWith(field, "med_out_time_")) {
+    return("Yes")
+  }
+
+  spec_row <- field_spec_row(field, predictor_spec)
+  if (
+    !is.null(spec_row) &&
+      "input_kind" %in% names(spec_row) &&
+      identical(spec_row$input_kind[[1]], "binary_toggle")
+  ) {
+    return(if (is_positive_display_value(value, field, predictor_spec)) "Yes" else "No")
+  }
+
+  format_value(value, field, predictor_spec)
+}
+
 pick_first_non_missing <- function(row, fields, spec = NULL) {
   for (field in fields) {
     value <- extract_field_value(row, field, spec)
@@ -565,12 +954,39 @@ pick_first_non_missing <- function(row, fields, spec = NULL) {
   NA
 }
 
+get_patient_sex_label <- function(patient_row, predictor_spec = NULL) {
+  female_positive <- is_positive_dummy_value(
+    extract_field_value(patient_row, "dmg_sex_female", predictor_spec)
+  )
+  male_positive <- is_positive_dummy_value(
+    extract_field_value(patient_row, "dmg_sex_male", predictor_spec)
+  )
+
+  if (female_positive && male_positive) {
+    return(NA_character_)
+  }
+  if (female_positive) {
+    return("female")
+  }
+  if (male_positive) {
+    return("male")
+  }
+
+  sex <- extract_field_value(patient_row, "dmg_sex", predictor_spec)
+  if (is_missing_display_value(sex)) {
+    return(NA_character_)
+  }
+
+  sex_label <- tolower(format_value(sex, "dmg_sex", predictor_spec))
+  if (sex_label %in% c("female", "male")) sex_label else NA_character_
+}
+
 # ============================================================================ #
 # Narrative Generator ----------------------------------------------------------
 # ============================================================================ #
 generate_narrative_summary <- function(patient_row, predictor_spec = NULL) {
   age <- pick_first_non_missing(patient_row, c("adms_age"), predictor_spec)
-  sex <- pick_first_non_missing(patient_row, c("dmg_sex"), predictor_spec)
+  sex <- get_patient_sex_label(patient_row, predictor_spec)
   birthplace <- pick_first_non_missing(
     patient_row,
     c("dmg_birth_place"),
@@ -678,6 +1094,11 @@ generate_narrative_summary <- function(patient_row, predictor_spec = NULL) {
     glue("{fmt(n_num)} {label}")
   }
 
+  is_positive_count <- function(value) {
+    value_num <- suppressWarnings(as.numeric(value))
+    !is.na(value_num) && value_num > 0
+  }
+
   join_with_and <- function(parts) {
     parts <- parts[!is.na(parts) & parts != ""]
     if (length(parts) <= 1) {
@@ -695,7 +1116,7 @@ generate_narrative_summary <- function(patient_row, predictor_spec = NULL) {
   }
 
   subject_pronoun <- function(sex_value) {
-    sex_clean <- tolower(fmt(sex_value, "dmg_sex"))
+    sex_clean <- tolower(sex_value)
 
     case_when(
       sex_clean == "male" ~ "he",
@@ -711,7 +1132,7 @@ generate_narrative_summary <- function(patient_row, predictor_spec = NULL) {
     intro_parts <- c(intro_parts, "A")
   }
   if (!is.na(sex)) {
-    intro_parts <- c(intro_parts, fmt(sex, "dmg_sex"))
+    intro_parts <- c(intro_parts, sex)
   }
   intro_parts <- c(intro_parts, "patient")
 
@@ -755,7 +1176,7 @@ generate_narrative_summary <- function(patient_row, predictor_spec = NULL) {
   if (!is.na(mh_er)) {
     history_bits <- c(
       history_bits,
-      plural_n(mh_er, "mental health-related ER visit")
+      plural_n(mh_er, "psychotic-related ER visit")
     )
   }
   if (!is.na(mh_er_fac)) {
@@ -778,9 +1199,9 @@ generate_narrative_summary <- function(patient_row, predictor_spec = NULL) {
   time_fmt <- fmt_time(admit_time)
 
   p3_intro <- if (!is.na(dept_fmt)) {
-    glue("The index admission was to the {dept_fmt}.")
+    glue("Index Admission details: the patient was admitted to the {dept_fmt}.")
   } else {
-    "The index admission."
+    "Index Admission details:"
   }
 
   if (!is.na(ref_fmt)) {
@@ -789,9 +1210,9 @@ generate_narrative_summary <- function(patient_row, predictor_spec = NULL) {
       ref_fmt,
       paste("the", ref_fmt)
     )
-    p3_ref <- glue("The patient was referred from {ref_article}")
+    p3_ref <- glue("For this index admission, the patient was referred from {ref_article}")
   } else {
-    p3_ref <- "The patient was referred"
+    p3_ref <- "For this index admission, the patient was referred"
   }
   if (!is.na(time_fmt)) {
     p3_ref <- glue("{p3_ref} on {time_fmt}")
@@ -814,40 +1235,37 @@ generate_narrative_summary <- function(patient_row, predictor_spec = NULL) {
 
   p4 <- NULL
   if (isTRUE(as.logical(suppressWarnings(as.numeric(no_meds))))) {
-    p4 <- "At discharge, no psychiatric medications were recorded."
+    p4 <- "Post-discharge, no psychiatric medications were recorded."
   } else {
     regimen_bits <- c()
-    if (!is.na(fga)) {
-      fga_count <- suppressWarnings(as.numeric(fga))
+    if (is_positive_count(fga)) {
       regimen_bits <- c(
         regimen_bits,
         glue(
-          "{fmt(fga)} {ifelse(!is.na(fga_count) && fga_count == 1, 'was', 'were')} FGA"
+          "{plural_n(fga, 'FGA medication type')}"
         )
       )
     }
-    if (!is.na(sga)) {
-      sga_count <- suppressWarnings(as.numeric(sga))
+    if (is_positive_count(sga)) {
       regimen_bits <- c(
         regimen_bits,
         glue(
-          "{fmt(sga)} {ifelse(!is.na(sga_count) && sga_count == 1, 'was', 'were')} SGA"
+          "{plural_n(sga, 'SGA medication type')}"
         )
       )
     }
-    if (!is.na(inj)) {
-      inj_count <- suppressWarnings(as.numeric(inj))
+    if (is_positive_count(inj)) {
       regimen_bits <- c(
         regimen_bits,
         glue(
-          "{fmt(inj)} {ifelse(!is.na(inj_count) && inj_count == 1, 'was a long-acting injectable', 'were long-acting injectables')}"
+          "{plural_n(inj, 'long-acting injectable medication type')}"
         )
       )
     }
 
-    if (!is.na(total_ap)) {
+    if (is_positive_count(total_ap)) {
       p4 <- glue(
-        "At discharge, the patient was prescribed {fmt(total_ap)} antipsychotic medication(s)"
+        "Post-discharge, the patient was prescribed {plural_n(total_ap, 'distinct antipsychotic medication')}"
       )
       if (length(regimen_bits) > 0) {
         p4 <- paste0(p4, "; of these, ", join_with_and(regimen_bits))
@@ -855,8 +1273,10 @@ generate_narrative_summary <- function(patient_row, predictor_spec = NULL) {
       p4 <- paste0(p4, ".")
     } else if (length(regimen_bits) > 0) {
       p4 <- glue(
-        "At discharge, the recorded antipsychotic regimen included {paste(regimen_bits, collapse = ', ')}."
+        "Post-discharge, the recorded antipsychotic regimen included {paste(regimen_bits, collapse = ', ')}."
       )
+    } else if (!is.na(total_ap)) {
+      p4 <- "Post-discharge, no antipsychotic medications were recorded."
     }
   }
 
@@ -870,12 +1290,22 @@ generate_narrative_summary <- function(patient_row, predictor_spec = NULL) {
 # ============================================================================ #
 # Expandable Raw Data Display --------------------------------------------------
 # ============================================================================ #
-raw_data_row_ui <- function(patient_row, row_meta, predictor_spec) {
-  field <- row_meta$field_name
-  label <- row_meta$display_label
+raw_data_row_ui <- function(patient_row, row_meta, predictor_spec, lab_reference_ranges = NULL) {
+  field <- row_meta$field_name[[1]]
+  subsection <- row_meta$subsection[[1]]
+  label <- raw_data_display_label(field, row_meta)
+
+  if (should_omit_value_for_field(field, subsection)) {
+    return(
+      tags$div(
+        class = "raw-data-row raw-data-positive-row border-bottom py-2",
+        raw_data_label_span(label, lab_reference_ranges)
+      )
+    )
+  }
 
   val <- extract_field_value(patient_row, field, predictor_spec)
-  val_display <- format_value(val, field, predictor_spec)
+  val_display <- format_raw_data_value(val, field, predictor_spec)
   if (is.na(val_display)) {
     val_display <- "Missing"
   }
@@ -888,40 +1318,62 @@ raw_data_row_ui <- function(patient_row, row_meta, predictor_spec) {
 
   tags$div(
     class = "raw-data-row d-flex justify-content-between border-bottom py-2",
-    tags$span(
-      class = "raw-data-label fw-semibold text-muted",
-      label
-    ),
+    raw_data_label_span(label, lab_reference_ranges),
     tags$span(class = value_class, val_display)
   )
 }
 
-raw_data_subsection_panel <- function(subsection, subsection_rows, patient_row, predictor_spec) {
+raw_data_subsection_panel <- function(
+    subsection,
+    subsection_rows,
+    patient_row,
+    predictor_spec,
+    lab_reference_ranges = NULL
+) {
   items <- purrr::map(seq_len(nrow(subsection_rows)), function(i) {
-    raw_data_row_ui(patient_row, subsection_rows[i, ], predictor_spec)
+    raw_data_row_ui(
+      patient_row,
+      subsection_rows[i, ],
+      predictor_spec,
+      lab_reference_ranges
+    )
   })
 
   tags$details(
-    class = "raw-data-collapse-panel",
-    open = "open",
+    class = "raw-data-collapse-panel raw-data-subsection-panel",
     tags$summary(class = "raw-data-collapse-summary", shiny::icon("list-ul"), " ", subsection),
     tags$div(class = "raw-data-collapse-body", tagList(items))
   )
 }
 
-raw_data_subsection_collapse <- function(section_rows, patient_row, predictor_spec) {
+raw_data_subsection_collapse <- function(
+    section_rows,
+    patient_row,
+    predictor_spec,
+    lab_reference_ranges = NULL
+) {
   subsections <- unique(section_rows$subsection)
 
   tags$div(
     class = "raw-data-subsection-collapse",
     purrr::map(subsections, function(subsec) {
       sub_rows <- section_rows %>% filter(subsection == subsec)
-      raw_data_subsection_panel(subsec, sub_rows, patient_row, predictor_spec)
+      raw_data_subsection_panel(
+        subsec,
+        sub_rows,
+        patient_row,
+        predictor_spec,
+        lab_reference_ranges
+      )
     })
   )
 }
 
-generate_raw_data_display <- function(patient_row, predictor_spec) {
+generate_raw_data_display <- function(
+    patient_row,
+    predictor_spec,
+    lab_reference_ranges = load_lab_reference_ranges()
+) {
   if (is.null(predictor_spec) || nrow(predictor_spec) == 0) {
     return(
       card(
@@ -936,22 +1388,49 @@ generate_raw_data_display <- function(patient_row, predictor_spec) {
     )
   }
 
-  # Get unique sections from the config
-  sections <- unique(predictor_spec$section)
+  configured_other_fields <- PREDICTOR_CONFIG %>%
+    filter(normalize_legacy_section(section) == "Other") %>%
+    pull(field_name)
+  display_spec <- predictor_spec %>%
+    filter(section != "Other" | field_name %in% configured_other_fields)
+  keep_rows <- purrr::map_lgl(seq_len(nrow(display_spec)), function(i) {
+    should_show_raw_data_row(patient_row, display_spec[i, ], predictor_spec)
+  })
+  display_spec <- display_spec[keep_rows, , drop = FALSE]
+
+  if (nrow(display_spec) == 0) {
+    return(
+      card(
+        class = "app-card",
+        card_body(
+          p(
+            class = "text-muted mb-0",
+            "No additional clinical predictor fields are available for this case."
+          )
+        )
+      )
+    )
+  }
+
+  sections <- unique(display_spec$section)
 
   tags$div(
     id = "raw_data_sections",
     class = "raw-data-main-collapse",
     purrr::map(sections, function(sec) {
-      sec_rows <- predictor_spec %>% filter(section == sec)
+      sec_rows <- display_spec %>% filter(section == sec)
 
       tags$details(
-        class = "raw-data-collapse-panel",
-        open = if (identical(sec, "Index admission")) "open" else NULL,
+        class = "raw-data-collapse-panel raw-data-section-panel",
         tags$summary(class = "raw-data-collapse-summary", shiny::icon("folder-open"), " ", sec),
         tags$div(
           class = "raw-data-collapse-body",
-          raw_data_subsection_collapse(sec_rows, patient_row, predictor_spec)
+          raw_data_subsection_collapse(
+            sec_rows,
+            patient_row,
+            predictor_spec,
+            lab_reference_ranges
+          )
         )
       )
     })

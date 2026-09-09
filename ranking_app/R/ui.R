@@ -126,6 +126,15 @@ clinical_app_styles <- function() {
         min-width: 42%;
       }
 
+      .lab-reference-range {
+        color: #687786;
+        display: block;
+        font-size: 0.78rem;
+        font-weight: 500;
+        line-height: 1.2;
+        margin-top: 0.12rem;
+      }
+
       .raw-data-value {
         text-align: right;
         color: #243b53;
@@ -186,6 +195,70 @@ exit_shutdown_script <- function() {
   ))
 }
 
+raw_data_details_script <- function() {
+  tags$script(HTML(
+    "
+    document.addEventListener('toggle', function(event) {
+      var openedPanel = event.target;
+      if (!(openedPanel instanceof HTMLDetailsElement) || !openedPanel.open) {
+        return;
+      }
+
+      var container = openedPanel.parentElement;
+      if (!container) {
+        return;
+      }
+
+      var panelClass = openedPanel.classList.contains('raw-data-section-panel')
+        ? 'raw-data-section-panel'
+        : openedPanel.classList.contains('raw-data-subsection-panel')
+          ? 'raw-data-subsection-panel'
+          : null;
+      if (!panelClass) {
+        return;
+      }
+
+      Array.prototype.forEach.call(container.children, function(panel) {
+        if (
+          panel !== openedPanel &&
+          panel instanceof HTMLDetailsElement &&
+          panel.classList.contains(panelClass)
+        ) {
+          panel.open = false;
+        }
+      });
+    }, true);
+    "
+  ))
+}
+
+assessment_slider_touch_script <- function() {
+  tags$script(HTML(
+    "
+    function notifyProbabilitySliderTouched(event) {
+      var sliderInput = document.getElementById('prediction_input');
+      if (!sliderInput) {
+        return;
+      }
+
+      var sliderWidget = sliderInput.parentElement.querySelector('.irs');
+      if (
+        event.target !== sliderInput &&
+        (!sliderWidget || !sliderWidget.contains(event.target))
+      ) {
+        return;
+      }
+
+      Shiny.setInputValue('probability_touched', Date.now(), { priority: 'event' });
+    }
+
+    document.addEventListener('mousedown', notifyProbabilitySliderTouched, true);
+    document.addEventListener('touchstart', notifyProbabilitySliderTouched, true);
+    document.addEventListener('keydown', notifyProbabilitySliderTouched, true);
+    "
+  ))
+}
+
 # ============================================================================ #
 # Home and Review Screens ------------------------------------------------------
 # ============================================================================ #
@@ -215,7 +288,11 @@ home_ui <- function(users) {
           "user_id",
           "User name",
           choices = user_choices,
-          selected = if (length(user_choices) > 0) user_choices[[1]] else character()
+          selected = if (length(user_choices) > 0) {
+            user_choices[[1]]
+          } else {
+            character()
+          }
         ),
         uiOutput("login_account_message"),
         actionButton("btn_login", "Start", class = "btn-success w-100 mt-2")
@@ -299,7 +376,7 @@ assessment_card_ui <- function(slider_value) {
     card_body(
       p(
         class = "text-muted assessment-help",
-        "Estimate this patient's probability of psychiatric readmission within 5 years, based only on the clinical information shown here."
+        "Estimate this patient's probability of psychosis-related readmission within 5 years, based only on the clinical information shown here."
       ),
       sliderInput(
         "prediction_input",
@@ -310,6 +387,7 @@ assessment_card_ui <- function(slider_value) {
         step = 1,
         post = "%"
       ),
+      uiOutput("assessment_validation_message"),
       hr(),
       div(
         class = "d-grid gap-2",

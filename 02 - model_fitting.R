@@ -1,104 +1,90 @@
 # ============================================================================ #
-# Script: 02 - model_fitting.R
-# Purpose: Prepare the modeling dataset, run Boruta feature selection, tune an
-#          XGBoost classifier, and save fitted modeling objects for evaluation.
-# Inputs: data/cohort.RData produced by 01 - data cleaning.R.
-# Outputs: data/model_data.RData containing the modeling data split, feature
-#          selection output, XGBoost workflow, tuning results, and final fits.
-# Notes: Preserves the existing 5-year follow-up definition, seeds, recipe steps,
-#        Boruta settings, tuning grid, and model evaluation metrics.
+# Load Required Packages
 # ============================================================================ #
-
-# ============================================================================ #
-# Load Packages ----------------------------------------------------------------
-# ============================================================================ #
-library(tidyverse)
-library(tidymodels)
-library(Boruta)
+source("00 - functions.R")
+library(gtsummary)
+library(Boruta, lib = libpath)
 library(doParallel)
-
-# ============================================================================ #
-# Definitions and Settings ----------------------------------------------------
-# ============================================================================ #
-# ---------------------------------------------------------------------------- #
-## Define Model-Specific Parameters and Functions -----------------------------
-# ---------------------------------------------------------------------------- #
-thresh_other <- 0.2 # Threshold for grouping infrequent levels to "other_combined"
-
-# new_sep_names: Custom function for dummy variable naming
-new_sep_names <- function(var, lvl, ordinal) {
-  dummy_names(var = var, lvl = lvl, ordinal = ordinal, sep = "_@_")
-}
-
-derive_followup_outcome <- function(data, followup_days) {
-  data %>%
-    mutate(
-      outcome = factor(
-        case_when(
-          event == 1 & time <= followup_days ~ 1,
-          time >= followup_days ~ 0
-        ),
-        levels = c("1", "0")
-      )
-    )
-}
-
-# Standardize parallel processing
-ctl_grid <- control_grid(
-  save_pred = TRUE,
-  save_workflow = TRUE,
-  parallel_over = "everything", # Explicitly state parallel strategy
-  verbose = TRUE
-)
 
 # ============================================================================ #
 # Build Model Data Frame -------------------------------------------------------
 # ============================================================================ #
+# Load data and prepare for modeling
 load("data/cohort.RData")
 
-fu_y <- 5
-f_u_time <- 365 * fu_y
-
-# ---------------------------------------------------------------------------- #
-## Cohort filtration -----------------------------------------------------------
-# ---------------------------------------------------------------------------- #
-
-derive_followup_outcome(cohort, f_u_time) %>%
-  filter(adms_year <= 2023 - fu_y) %>%
-  nrow()
-
-derive_followup_outcome(cohort, f_u_time) %>%
-  filter(
-    is.na(outcome),
-    adms_year <= 2023 - fu_y
-  ) %>%
-  group_by(outcome_fac) %>%
-  summarise(n = n())
-
-ml_df <- derive_followup_outcome(cohort, f_u_time) %>%
-  filter(
-    !is.na(outcome),
-    adms_year <= 2023 - fu_y
-  ) %>%
-  select(
-    -event,
-    -time,
-    -adms_year,
-    -starts_with("adm_"),
-    -starts_with("rehosp_"),
-    -starts_with("outcome_"),
-    -starts_with("encounter_"),
-    -starts_with("death_")
-  ) %>%
+ml_df <- cohort %>%
+  mutate(outcome = factor(outcome, levels = c("1", "0"))) %>%
+  select(-event, -time,
+         -dmg_status,
+         -adms_year,
+         -starts_with("adm_"),
+         -starts_with("rehosp_"),
+         -starts_with("outcome_"),
+         -starts_with("encounter_"),
+         -starts_with("death_")) %>%
   mutate_if(is.logical, as.factor) %>%
   mutate_if(is.numeric, ~ ifelse(.x == -9, NA, .x))
+
+
+# ---------------------------------------------------------------------------- #
+## Table 1 ------------------------------------------------------------
+# ---------------------------------------------------------------------------- #
+
+tbl_1_var <- c("adms_age", "dmg_sex", "dmg_birth_place", 
+               "dmg_sector", "dmg_ses", "adms_department", "adms_ref", 
+               "adms_release", "adms_length",
+               "diag_schizophrenia_spectrum", "diag_mood", "diag_substance_related",
+               "diag_organic_cognitive")
+
+(tbl_1 <- ml_df %>%
+    mutate(outcome = ifelse(outcome == "1", "Rehospitalized", "Control"),
+           adms_release =ifelse(adms_release == "Unknown", NA, 
+                                as.character(adms_release)
+           )) %>%
+    select(outcome, all_of(tbl_1_var)) %>%
+    rename_all(function(x) sapply(x, label_get, USE.NAMES = FALSE)) %>%
+    tbl_summary(
+      by = outcome,
+      value = list(
+        label_get("dmg_sex") ~ "Male",
+        label_get("dmg_birth_place") ~ "Israel",
+        label_get("diag_schizophrenia_spectrum") ~ "TRUE",
+        label_get("diag_mood") ~ "TRUE",
+        label_get("diag_substance_related") ~ "TRUE",
+        label_get("diag_organic_cognitive") ~ "TRUE"
+      ),
+      missing = "no"
+    ) %>%
+    add_n(statistic = "{n_miss} ({p_miss})") %>%
+    add_overall() %>%
+    modify_header(n = "**Missing**"))
+
+# Export Table 1 as a Word document
+tbl_1 %>%
+  as_gt() %>%
+  gt::gtsave(filename = "export/tbl_1.docx")
+
 
 # ---------------------------------------------------------------------------- #
 ## Create ML Data --------------------------------------------------------------
 # ---------------------------------------------------------------------------- #
 # Create stratified train/test split and cross-validation folds
 set.seed(2020)
-df_split <- initial_split(ml_df, strata = outcome) # Ensure balanced outcomes
+# df_split <- initial_split(ml_df, strata = outcome) # Ensure balanced outcomes
+
+rank_path <- "data/ranking"
+rankers <- list.files(rank_path)
+ratings_raw <- map_dfr(rankers, ~read_csv(file.path(rank_path, .x), show_col_types = FALSE,
+                                          col_types = cols(.default = col_character())))
+
+df_split <- rsample::make_splits(
+  x = list(
+    analysis   = which(!ml_df$id %in% ratings_raw$case_id),
+    assessment = which(ml_df$id %in% ratings_raw$case_id)
+  ),
+  data = ml_df
+)
+
 df_train <- training(df_split)
 df_test <- testing(df_split)
 df_train_cv <- vfold_cv(df_train, v = 10, strata = outcome)
@@ -120,39 +106,24 @@ boruta_df <- df_train %>%
 # doTrace = 2 gives you a progress bar (essential for 500 features)
 # maxRuns = 200 allows the algorithm enough iterations to resolve "Tentative" features
 set.seed(1234)
-boruta_output <- Boruta(
-  outcome ~ .,
-  data = boruta_df,
-  doTrace = 2,
-  maxRuns = 200
-)
+boruta_output <- Boruta(outcome~.,data=boruta_df,doTrace=2, maxRuns = 200)
 print(boruta_output)
 plot(boruta_output)
-
-bot_var <- getSelectedAttributes(boruta_output, withTentative = TRUE)
-
-core_predictors <- c(
-  "dmg_sex",
-  "dmg_birth_place",
-  "dmg_sector",
-  "dmg_ses",
-  "dmg_periphery"
-)
-
-f_chr <- paste(
-  "outcome ~",
-  paste(unique(c(core_predictors, bot_var)), collapse = " + ")
-)
+(bot_var <- getSelectedAttributes(boruta_output, withTentative = TRUE))
+f_chr <- paste("outcome ~", paste(unique(c("dmg_sex", "dmg_birth_place", 
+                                           "dmg_sector", "dmg_ses", "dmg_periphery",
+                                           "diag_schizophrenia_spectrum",
+                                           "diag_substance_related",
+                                           "diag_organic_cognitive",
+                                           "diag_mood",
+                                           bot_var)),
+                                  collapse = " + "))
 
 # ---------------------------------------------------------------------------- #
 ## Recipe ----------------------------------------------------------------------
 # ---------------------------------------------------------------------------- #
 xgb_rec <- recipe(as.formula(f_chr), data = df_train) %>%
-  step_date(
-    all_date_predictors(),
-    features = c("month", "dow"),
-    keep_original_cols = FALSE
-  ) %>%
+  step_date(all_date_predictors(), features = c("month", "dow"), keep_original_cols = FALSE) %>% 
   step_zv(all_predictors()) %>%
   step_novel(all_nominal_predictors()) %>%
   step_other(all_nominal_predictors(), threshold = thresh_other) %>%
@@ -175,7 +146,7 @@ xgb_spec_stumps <- boost_tree(
     "xgboost",
     objective = "binary:logistic",
     eval_metric = "auc",
-    nthread = parallel::detectCores()
+    nthread = 1#parallel::detectCores()
   ) %>%
   set_mode("classification")
 
@@ -210,7 +181,7 @@ xgb_grid <- grid_space_filling(param_set, size = 250)
 # ---------------------------------------------------------------------------- #
 ## Hyper parameter tuning ------------------------------------------------------
 # ---------------------------------------------------------------------------- #
-cores <- parallel::detectCores(logical = FALSE)
+cores <- 64#parallel::detectCores(logical = FALSE)
 cl <- makePSOCKcluster(cores)
 registerDoParallel(cl)
 
@@ -219,7 +190,7 @@ xgb_res <- tune_grid(
   xgb_wf,
   resamples = df_train_cv,
   grid      = xgb_grid,
-  metrics   = metric_set(roc_auc, pr_auc, mn_log_loss, brier_class),
+  metrics   = metric_set(roc_auc),#, pr_auc, mn_log_loss, brier_class),
   control   = ctl_grid
 )
 
@@ -259,29 +230,13 @@ stopCluster(cl)
 # ============================================================================ #
 # Save model data --------------------------------------------------------------
 # ============================================================================ #
-dir.create("data", recursive = TRUE, showWarnings = FALSE)
+save(ml_df, df_split, df_train, df_test,
+     df_train_cv, bot_var, f_chr, xgb_rec,
+     xgb_spec_stumps, xgb_wf, xgb_grid,
+     xgb_res, final_xgb, final_xgb_fit,
+     xgb_train_fit, file = file.path("data","model_data.RData"))
 
-save(
-  fu_y,
-  f_u_time,
-  thresh_other,
-  new_sep_names,
-  ml_df,
-  df_split,
-  df_train,
-  df_test,
-  df_train_cv,
-  bot_var,
-  core_predictors,
-  f_chr,
-  xgb_rec,
-  xgb_spec_stumps,
-  xgb_wf,
-  xgb_grid,
-  xgb_res,
-  final_xgb,
-  final_xgb_fit,
-  xgb_train_fit,
-  file = file.path("data", "model_data.RData")
-)
+xgb_engine <- extract_fit_engine(final_xgb_fit)
+xgboost::xgb.save(xgb_engine, file.path("export","xgb_model.json"))
+saveRDS(final_xgb_fit, file.path("data","final_xgb_fit.rds"))
 
