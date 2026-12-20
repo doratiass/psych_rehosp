@@ -1,7 +1,18 @@
-libpath <- file.path("C:", "Users", "v-dorat","AppData","Local", 
-                     "R","win-library", "4.2")
-library(tidyverse, lib = libpath)
-library(tidymodels, lib = libpath)
+# ============================================================================ #
+# Script: 00 - functions.R
+# Purpose: Shared packages, lookup tables, parameters, labels and helper
+#          functions; sourced by scripts 01-06.
+# ============================================================================ #
+
+# Optional custom R library (e.g. on the secure research server): set the
+# environment variable PSYCH_REHOSP_RLIB to its path. Otherwise the default
+# library paths are used.
+rlib <- Sys.getenv("PSYCH_REHOSP_RLIB", "")
+if (nzchar(rlib)) .libPaths(c(rlib, .libPaths()))
+rm(rlib)
+
+library(tidyverse)
+library(tidymodels)
 
 #==============================================================================#
 # 01 - data cleaning -----

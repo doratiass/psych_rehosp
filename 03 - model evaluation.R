@@ -1,12 +1,16 @@
 # ============================================================================ #
-# Script: 04 - ml_vs_md.R
-# Purpose: Compare psychiatrist-assigned rehospitalization risk ratings with
-#          existing ML model predictions for the same rated patients.
-# Inputs: data/model_data.RData and/or ranking_app/data/patients.csv, plus
-#         psychiatrist rating CSV files containing user, case, rating, and time
-#         fields.
-# Outputs: data/ml_vs_md_data.RData, export/ml_vs_md_*.csv, and up to two
-#          figures comparing ML and psychiatrist performance.
+# Script: 03 - model evaluation.R
+# Purpose: Compare the XGBoost model with psychiatrist-estimated risk on the
+#          same rated test-set patients: ROC-AUC (bootstrap CIs), calibration
+#          (Brier, ICI, intercept, slope), inter-rater agreement (ICC),
+#          subgroup calibration-in-the-large and decision curve analysis.
+# Inputs: data/model_data.RData (from 02 - model_fitting.R) and the
+#         psychiatrist rating CSV files in data/ranking/.
+# Outputs: export/ml_vs_md_rating_design.csv, export/ml_vs_md_performance.csv,
+#          data/rating_data.RData,
+#          export/fig1.pdf (Fig. 1: ROC + calibration),
+#          export/fig2.pdf (Fig. 2: decision curve analysis),
+#          export/fig3.pdf (Fig. 3: subgroup calibration-in-the-large).
 # Notes: The psychiatrist-rating design is partially crossed. Most patients were
 #        rated by one psychiatrist, while a selected subgroup was rated by all
 #        three psychiatrists. The fair primary comparison is therefore restricted
@@ -25,6 +29,11 @@ library(betacal)
 library(lme4)
 library(ggrepel)
 library(scales)
+dir.create("data", showWarnings = FALSE, recursive = TRUE)
+dir.create("export", showWarnings = FALSE, recursive = TRUE)
+
+# final_xgb_fit, xgb_train_fit, df_test, ... (from 02 - model_fitting.R)
+load("data/model_data.RData")
 
 set.seed(45)
 cat("\f")
@@ -37,6 +46,11 @@ cat("\f")
 ## Load Psychiatrist Ratings ---------------------------------------------------
 # ---------------------------------------------------------------------------- #
 
+# TODO(landmark-30d): the outcome is now a qualifying rehospitalization on days
+# 31 to 5 years after discharge, among patients alive, in CHS and not readmitted
+# at day 30. The manuscript's description of the psychiatrist task must state
+# this (the ratings were collected before the landmark was introduced), and the
+# rated patients excluded by the landmark drop out of this comparison.
 rank_path <- "data/ranking"
 rankers <- list.files(rank_path)
 
@@ -424,7 +438,7 @@ sums_plot
 
 ggsave(
   filename = file.path("export", "fig1.pdf"),
-  plot = ggplot2::last_plot(),
+  plot = sums_plot,
   width = 40,
   height = 20,
   dpi = 300,
@@ -433,7 +447,7 @@ ggsave(
 )
 
 # ============================================================================ #
-# Figure 2 ---------------------------------------------------------------------
+# Figure 3: subgroup calibration-in-the-large ----------------------------------
 # ============================================================================ #
 fair_df <- left_join(
   testing(final_xgb_fit$splits[[1]]),
@@ -466,21 +480,23 @@ prot_var <- list(Sector = "dmg_sector",
                  `Birth Place` = "dmg_birth_place")
 
 ml_group_cal <- group_cal(fair_df, prot_var, xmin = 0.15, xmax = 0.6) +
-  ggtitle("Machine-leaning model")
+  ggtitle("Machine-learning model")
 md_group_cal <- group_cal(fair_df, prot_var, pred_col = "md_pred", xmin = 0.15, xmax = 0.6) +
   ggtitle("Psychiatrists-estimated risk")
 
-ggpubr::ggarrange(
+fig3_plot <- ggpubr::ggarrange(
   ml_group_cal,
   md_group_cal,
   nrow = 1
 )
+fig3_plot
 
-ggsave(filename = file.path("export","fig2.pdf"), plot = ggplot2::last_plot(), 
+# Manuscript Fig. 3 (was saved as fig2.pdf)
+ggsave(filename = file.path("export","fig3.pdf"), plot = fig3_plot,
        width = 35, height = 20, dpi = 300, units = "cm", bg = "white")
 
 # ============================================================================ #
-# DCA ---------------------------------------------------------
+# Figure 2: decision curve analysis (DCA) --------------------------------------
 # ============================================================================ #
 
 dc_plot_df <- dcurves::dca(
@@ -498,23 +514,23 @@ dc_plot_df <- dcurves::dca(
         label == "md_score_mean" ~ "Psychiatrists ratings",
         label == "ml_pred" ~ "Model predictions",
         label == "med_post_hosp_n_antipsychotics" ~ "Post-discharge antipsychotic (count)",
-        label == "Treat All" ~ "Assume everyone will rehospitalized",
-        label == "Treat None" ~ "Assume no one will rehospitalized",
+        label == "Treat All" ~ "Assume everyone will be rehospitalized",
+        label == "Treat None" ~ "Assume no one will be rehospitalized",
         TRUE ~ label
       ),
       levels = c(
         "Model predictions",
         "Psychiatrists ratings",
         "Post-discharge antipsychotic (count)",
-        "Assume everyone will rehospitalized",
-        "Assume no one will rehospitalized"
+        "Assume everyone will be rehospitalized",
+        "Assume no one will be rehospitalized"
       )
     ),
     inx = as.numeric(label)
   ) %>%
   dplyr::filter(!is.na(standardized_net_benefit))
 
-dc_plot_df %>%
+fig2_plot <- dc_plot_df %>%
   ggplot(aes(x = threshold, y = standardized_net_benefit, color = label)) +
   # geom_area(
   #   data = dc_plot_df %>%
@@ -556,14 +572,17 @@ dc_plot_df %>%
   plot_theme +
   scale_color_brewer(palette = color_pal) +
   theme(legend.position = "none")
+fig2_plot
 
-
+# Manuscript Fig. 2 (was saved as fig3.pdf)
 ggsave(
-  filename = file.path("export", "fig3.pdf"),
-  plot = ggplot2::last_plot(),
+  filename = file.path("export", "fig2.pdf"),
+  plot = fig2_plot,
   width = 20,
   height = 20,
   dpi = 300,
   units = "cm",
   bg = "white"
 )
+
+writeLines(capture.output(sessionInfo()), "export/session_info_03_model_evaluation.txt")

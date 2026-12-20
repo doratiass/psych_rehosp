@@ -1,9 +1,18 @@
 # ============================================================================ #
+# Script: 01 - data cleaning.R
+# Purpose: Build the analytic cohort (first psychosis-related hospitalization,
+#          2016-2018), define the 5-year rehospitalization outcome, engineer
+#          predictors, and write data/cohort.RData and export/consort.txt.
+# ============================================================================ #
+
+# ============================================================================ #
 # Load Required Packages
 # ============================================================================ #
-df_path <- file.path("", "", "10.100.117.220","Projects$","R09-Geha", 
-                     "R09-Psychosis_Rehospitaliz_Predict_Amir",
-                     "Classification", "data", "raw") 
+# Raw parquet extracts. Set PSYCH_REHOSP_RAW to the raw-data folder on the
+# secure server; defaults to data/raw relative to the repository root.
+df_path <- Sys.getenv("PSYCH_REHOSP_RAW", "data/raw")
+dir.create("data", showWarnings = FALSE, recursive = TRUE)
+dir.create("export", showWarnings = FALSE, recursive = TRUE)
 source("00 - functions.R")
 source("00 - labs.R")
 library(arrow)
@@ -23,9 +32,42 @@ cat("\f")
 fu_y <- 5
 cohort_year_max <- 2023 -fu_y
 cohort_year_min <- 2016
+# Outcome horizon in days, counted from discharge of the index admission
+# (time zero = adm_end_date). The outcome window ends at adm_end_date + f_u_time.
 f_u_time <- 365.25*fu_y
 end_fu_date <- as.Date("2023-12-31")
 co_mor_years <- 2
+
+# TODO(landmark-30d): new landmark at day 30 after discharge. Patients with a
+# qualifying rehospitalization, death or CHS disenrolment within the first
+# `landmark_days` are excluded, and events are qualifying rehospitalizations on
+# days (landmark_days + 1) to f_u_time after discharge. Manuscript to update
+# after rerun: Methods outcome definition ("days 31 to 5 years after
+# discharge"), exclusion of patients with events/censoring in the first 30 days,
+# flow diagram and Table 1 numbers, description of the psychiatrist task (the
+# patient was known to be alive, in CHS and not readmitted at day 30), and the
+# "available at or before discharge" wording in the Discussion.
+landmark_days <- 30
+
+# TODO(landmark-30d): post-discharge antipsychotic predictors (med_post_hosp_*)
+# use dispensations on days 0..post_hosp_med_days after discharge. This window
+# must end at or before the landmark so the predictors cannot see the outcome.
+post_hosp_med_days <- 30
+stopifnot(post_hosp_med_days <= landmark_days)
+
+# Number of days before the index admission start date that still count as the
+# same psychotic episode when looking for a prior psychosis diagnosis (e.g. an
+# ED diagnosis the day before admission). 0 = any psychosis diagnosis dated
+# before the admission start date excludes the patient.
+prior_psych_grace_days <- 0
+
+# Flow-diagram (CONSORT) log: every exclusion step appends a sentence to
+# `ex_mes`, which is written to export/consort.txt at the end of the script.
+log_step <- function(ex_mes, ...) {
+  msg <- paste(...)
+  message(msg)
+  paste(ex_mes, msg)
+}
 
 # ──────────────────────────────────────────────────────────────────────────────
 ## Demographics ####
@@ -207,39 +249,63 @@ psyc_diag_adm <- left_join(
 summary(psyc_diag_adm)
 
 
-psych_adm_num <- psyc_diag_adm %>%
+psych_adm_window <- psyc_diag_adm %>%
   left_join(dmg %>% select(id, dmg_birth_date)) %>%
   mutate(age = as.numeric(adm_start_date - dmg_birth_date) / 365.5) %>%
   filter(year(adm_start_date) <= cohort_year_max,
          year(adm_start_date) >= cohort_year_min,
          age <= 65,
          age >= 18) %>%
-  select(-age) %>%
+  select(-age)
+
+psych_adm_num <- psych_adm_window %>%
   distinct(encounter_id) %>%
   nrow()
+psych_adm_pat_num <- n_distinct(psych_adm_window$id)
 
-ex_mes <- paste("There were", psych_adm_num, 
+ex_mes <- paste("There were", psych_adm_num,
                 "psychosis hospitalizations between",
-                cohort_year_max, "and", 
-                cohort_year_max, ".")
+                cohort_year_min, "and",
+                cohort_year_max, "in", psych_adm_pat_num, "patients aged 18-65.")
 
 
 # find first psychiatric diagnoses
-first_psych_diag <- psych_diag %>% 
+first_psych_diag <- psych_diag %>%
   group_by(id) %>%
   summarise(first_psych_date = min(diag_start_date)) %>%
   ungroup()
 
-first_psych_adm <- psyc_diag_adm %>%
-  left_join(first_psych_diag, 
-            by = "id") %>%
-  filter(
-    first_psych_date < adm_start_date - years(3) |
-      first_psych_date >= adm_start_date,
-    adm_start_date <= end_fu_date
-  ) %>%
+# Index admission = the patient's EARLIEST qualifying psychosis hospitalization
+# across all available data (not only 2016-2018). The 2016-2018 and age
+# restrictions are applied afterwards, so a patient first hospitalized for
+# psychosis in, e.g., 2012 cannot receive a 2017 index admission.
+# (Replaces the former 3-year washout:
+#  `first_psych_date < adm_start_date - years(3) | first_psych_date >= adm_start_date`.)
+index_adm_rows <- psyc_diag_adm %>%
+  filter(!is.na(adm_start_date),
+         adm_start_date <= end_fu_date) %>%
   group_by(id) %>%
   filter(adm_start_date == min(adm_start_date)) %>%
+  ungroup()
+
+# Prior psychosis: any psychosis diagnosis (psych_diag, any setting) dated
+# before the index admission start date minus `prior_psych_grace_days`.
+# Diagnoses recorded on the index admission's own encounter(s) are part of the
+# index episode and are not counted as prior.
+prior_psych <- psych_diag %>%
+  select(id, encounter_id, diag_start_date) %>%
+  inner_join(index_adm_rows %>% distinct(id, index_start_date = adm_start_date),
+             by = "id") %>%
+  anti_join(index_adm_rows %>% distinct(id, encounter_id),
+            by = c("id", "encounter_id"), na_matches = "never") %>%
+  filter(diag_start_date < index_start_date - prior_psych_grace_days) %>%
+  distinct(id) %>%
+  mutate(prior_psych = TRUE)
+
+first_psych_adm_all <- index_adm_rows %>%
+  left_join(first_psych_diag,
+            by = "id") %>%
+  group_by(id) %>%
   summarise(
     first_psych_date = min(first_psych_date),
     adm_age = min(adm_age),
@@ -295,7 +361,37 @@ first_psych_adm <- psyc_diag_adm %>%
     .groups = "drop"
   ) %>%
   mutate(adm_length = as.numeric(adm_end_date - adm_start_date, units = "days"),
-         .after = adm_end_date)
+         .after = adm_end_date) %>%
+  left_join(prior_psych, by = "id") %>%
+  mutate(prior_psych = replace_na(prior_psych, FALSE))
+
+# Flow-diagram counts among patients with >=1 psychosis hospitalization in the
+# cohort years (age 18-65): (a) an earlier psychosis hospitalization exists, so
+# the index admission falls before the window; (b) the earliest psychosis
+# hospitalization is in the window but a psychosis diagnosis predates it.
+window_first_adm <- psych_adm_window %>%
+  group_by(id) %>%
+  summarise(first_window_adm = min(adm_start_date), .groups = "drop") %>%
+  left_join(first_psych_adm_all %>% select(id, adm_start_date, prior_psych),
+            by = "id")
+n_prior_psych_hosp <- sum(window_first_adm$adm_start_date < window_first_adm$first_window_adm,
+                          na.rm = TRUE)
+n_prior_psych_diag <- sum(window_first_adm$adm_start_date >= window_first_adm$first_window_adm &
+                            window_first_adm$prior_psych, na.rm = TRUE)
+
+message("Prior psychosis (any year): ", sum(first_psych_adm_all$prior_psych),
+        " of ", nrow(first_psych_adm_all),
+        " patients with a psychosis hospitalization excluded (grace = ",
+        prior_psych_grace_days, " days).")
+ex_mes <- log_step(ex_mes, "Of these patients,", n_prior_psych_hosp,
+                   "were excluded because of an earlier psychosis hospitalization and",
+                   n_prior_psych_diag,
+                   "because of a psychosis diagnosis recorded before their first psychosis hospitalization",
+                   paste0("(grace period ", prior_psych_grace_days, " days)."))
+
+first_psych_adm <- first_psych_adm_all %>%
+  filter(!prior_psych) %>%
+  select(-prior_psych)
 
 
 ## find outcome admission ----
@@ -322,8 +418,12 @@ sec_psych_adm <- psyc_diag_adm %>%
   left_join(first_psych_adm %>% select(id, start_first_adm = adm_start_date,
                                        end_first_adm = adm_end_date)) %>%
   left_join(end_date) %>%
+  # First qualifying rehospitalization after index discharge (any time up to
+  # end_fu_date). The 5-year window and the day-30 landmark are applied in the
+  # cohort step below; keeping the first one is enough because a first
+  # rehospitalization within the landmark excludes the patient.
   filter(adm_start_date > end_first_adm,
-         adm_start_date < end_fu_date) %>%
+         adm_start_date <= end_fu_date) %>%
   filter(is.na(membership_end_date) | membership_end_date >= adm_start_date) %>%
   group_by(id) %>%
   arrange(id, adm_start_date) %>%
@@ -413,18 +513,49 @@ cohort <- dmg %>%
          year(adm_start_date) >= 2016) %>%
   distinct(id, .keep_all = TRUE) %>%
   mutate(
-    outcome_date = pmin(rehosp_date, death_date, end_fu_date, membership_end_date, na.rm = TRUE),
+    # Time zero = discharge from the index admission. The outcome window ends
+    # at adm_end_date + f_u_time (5 years); events after it are ignored.
+    outcome_window_end = adm_end_date + f_u_time,
+    rehosp_in_window = !is.na(rehosp_date) & rehosp_date <= outcome_window_end,
+    # Earliest of: qualifying rehospitalization inside the window, death,
+    # leaving CHS, or the end of the window. Rehospitalizations after leaving
+    # CHS are already removed in `sec_psych_adm`.
+    outcome_date = pmin(if_else(rehosp_in_window, rehosp_date, as.Date(NA)),
+                        death_date, membership_end_date, outcome_window_end,
+                        na.rm = TRUE),
     outcome_fac = factor(case_when(
-      !is.na(rehosp_date) & rehosp_date == outcome_date ~ "rehospitalization",
+      rehosp_in_window & rehosp_date == outcome_date ~ "rehospitalization",
       !is.na(death_date) & death_date == outcome_date ~ "censored - death",
-      end_fu_date == outcome_date ~ "censored - end of study",
-      membership_end_date == outcome_date ~ "censored - left CHS"
+      !is.na(membership_end_date) & membership_end_date == outcome_date ~ "censored - left CHS",
+      TRUE ~ "end of follow-up window"
     )),
+    # Days from discharge to outcome_date; never exceeds f_u_time.
+    outcome_diff = as.numeric(outcome_date - adm_end_date, units = "days"),
+    # TODO(landmark-30d): an event is a qualifying rehospitalization on days
+    # (landmark_days + 1) .. f_u_time after discharge. Patients whose first
+    # rehospitalization / death / disenrolment is on day <= landmark_days are
+    # flagged here and excluded in "Cohort Finalization". Methods must say
+    # "days 31 to 5 years after discharge".
     outcome = case_when(
-      !is.na(rehosp_date) & rehosp_date == outcome_date ~ 1,
+      outcome_fac == "rehospitalization" & outcome_diff > landmark_days ~ 1,
       TRUE ~ 0
     ),
-    outcome_diff = as.numeric(outcome_date - adm_end_date, units = "days")
+    # Exclusion flags, applied (and counted) in "Cohort Finalization".
+    # (a) The 5-year window extends beyond the end of data: follow-up cannot be
+    #     complete. (A missing discharge date is also treated as incomplete; such
+    #     rows were previously dropped silently by `filter(outcome_diff > 0)`.)
+    excl_incomplete_window = is.na(outcome_window_end) | outcome_window_end > end_fu_date,
+    # (b) TODO(landmark-30d): rehospitalized, died or left CHS within the
+    #     landmark (includes deaths/disenrolment before discharge).
+    excl_landmark = case_when(
+      outcome_diff > landmark_days ~ NA_character_,
+      outcome_fac == "rehospitalization" ~ "rehospitalization",
+      outcome_fac == "censored - death" ~ "death",
+      outcome_fac == "censored - left CHS" ~ "left CHS"
+    ),
+    # (c) Died or left CHS before the end of the window and before any
+    #     qualifying rehospitalization: no complete follow-up for a non-event.
+    excl_censored = outcome_fac %in% c("censored - death", "censored - left CHS")
   ) %>%
   rename(dmg_residency = residency,
          dmg_periphery = periphery,
@@ -482,6 +613,12 @@ past_diag_mh <- mental_diag %>%
   ) %>%
   janitor::clean_names()
 
+# Exclusion criterion (Methods): prior OR concurrent delirium, dementia or
+# neurodegenerative disorder. Uses ALL available history before the index
+# admission plus diagnoses dated during the index admission
+# (adm_start_date .. adm_end_date), i.e. any diagnosis dated on or before the
+# index discharge date. (Previously only days 1..728 before admission.)
+# The column keeps its name `past_diag_ex_neuro` for compatibility.
 past_diag_neuro <- all_diag %>%
   filter(id %in% cohort$id) %>%
   transmute(
@@ -498,9 +635,10 @@ past_diag_neuro <- all_diag %>%
         diag_icd_clean,
         "^(?:G10|G20|G30|G310|G3183)"
       ),
-    diff           = as.numeric(cohort$adm_start_date[match(id, cohort$id)] - start_date)
+    # days from the diagnosis to index DISCHARGE; >= 0 = before or during index admission
+    diff_end       = as.numeric(cohort$adm_end_date[match(id, cohort$id)] - start_date)
   ) %>%
-  filter(between(diff, 1, 364*co_mor_years)) %>%
+  filter(diff_end >= 0) %>%
   group_by(id) %>%
   summarise(past_diag_ex_neuro = any(diag_delirium,
                                      diag_substance_withdrawal_delirium,
@@ -1071,10 +1209,16 @@ after_out_med <- read_parquet(file.path(df_path, "medication.parquet"),
     atc5 = mapped_atc5_code,
     form
   ) %>%
-  filter(between(diff, -30, 0)) %>%
+  # TODO(landmark-30d): days 0..post_hosp_med_days (= 30) after discharge; ends
+  # at the landmark, so these predictors are known at day 30. Discussion wording
+  # "available at or before discharge" must change accordingly.
+  filter(between(diff, -post_hosp_med_days, 0)) %>%
   separate_rows(c(name,atc5), sep = ";", convert = FALSE) %>%
   mutate(atc5 = str_trim(atc5),
          name = str_remove(name, "\\s*\\([^)]*\\)"))
+
+# TODO(landmark-30d): guard - the predictor window must never extend past the landmark.
+stopifnot(all(-after_out_med$diff <= landmark_days))
 
 post_med <- bind_rows(after_out_med) %>% #after_in_med
   filter(str_detect(atc5, "^N05A") & !atc5 %in% c("N05AN01","N05AB04")) %>%
@@ -1377,11 +1521,13 @@ adms <- cohort %>%
 # ──────────────────────────────────────────────────────────────────────────────
 cohort <- cohort %>%
   left_join(adms) %>%
-  filter(outcome_diff > 0#,
-         #  id %in% chs_id
-  ) %>%
+  # NOTE: the former `filter(outcome_diff > 0)` is replaced by the explicit,
+  # counted exclusions below (deaths/disenrolment before discharge now fall
+  # under the landmark exclusion; missing discharge dates under (a)).
   mutate(
-    time  = as.numeric(outcome_diff), #-29
+    # Days from index discharge to rehospitalization / end of window (<= f_u_time).
+    # TODO(landmark-30d): time since the landmark is `time - landmark_days`.
+    time  = as.numeric(outcome_diff),
     event = as.integer(outcome),
     dmg_ses = factor(case_when(
       dmg_ses == "Very High" ~ "High",
@@ -1407,31 +1553,75 @@ cohort <- cohort %>%
   filter(adms_year <= cohort_year_max,
          adms_year >= cohort_year_min)
 
-ex_mes <- paste(ex_mes, "of them", psych_adm_num-nrow(cohort), 
-                "had psychosis hisory and", 
-                cohort %>%
-                  filter(past_diag_ex_neuro) %>%
-                  nrow(),"had previous dementia.")
+ex_mes <- log_step(ex_mes, "This left", nrow(cohort),
+                   "patients with a first psychosis hospitalization between",
+                   cohort_year_min, "and", cohort_year_max, "at age 18-65.")
 
+# ──────────────────────────────────────────────────────────────────────────────
+## Exclusions (in flow-diagram order) ####
+# ──────────────────────────────────────────────────────────────────────────────
+### Prior or concurrent delirium / dementia / neurodegenerative disorder ----
+n_ex_neuro <- sum(cohort$past_diag_ex_neuro)
+ex_mes <- log_step(ex_mes, n_ex_neuro,
+                   "had prior or concurrent delirium, dementia or a neurodegenerative disorder and were excluded.")
 cohort <- cohort %>%
   filter(!past_diag_ex_neuro)
 
+### Incomplete follow-up window ----
+# adm_end_date + f_u_time > end_fu_date: the full window cannot be observed.
+n_ex_incomplete <- sum(cohort$excl_incomplete_window)
+ex_mes <- log_step(ex_mes, n_ex_incomplete,
+                   "were excluded because their", paste0(fu_y, "-year"),
+                   "follow-up window ended after", format(end_fu_date),
+                   "(incomplete follow-up).")
+cohort <- cohort %>%
+  filter(!excl_incomplete_window)
+
+### TODO(landmark-30d): events or censoring within the landmark ----
+# Flow diagram and Table 1 numbers change; Methods must describe this exclusion.
+n_ex_lm_rehosp <- sum(cohort$excl_landmark == "rehospitalization", na.rm = TRUE)
+n_ex_lm_death  <- sum(cohort$excl_landmark == "death", na.rm = TRUE)
+n_ex_lm_left   <- sum(cohort$excl_landmark == "left CHS", na.rm = TRUE)
+ex_mes <- log_step(ex_mes, "Within", landmark_days, "days of discharge (landmark),",
+                   n_ex_lm_rehosp, "patients were rehospitalized,",
+                   n_ex_lm_death, "died and", n_ex_lm_left,
+                   "left CHS; they were excluded.")
+cohort <- cohort %>%
+  filter(is.na(excl_landmark))
+
+### Died / left CHS before the end of the window, without an event ----
 fu_total <- nrow(cohort)
-fu_died <- sum(cohort$outcome_fac == "censored - death")
-fu_left <- sum(cohort$outcome_fac == "censored - left CHS")
+fu_died <- sum(cohort$excl_censored & cohort$outcome_fac == "censored - death")
+fu_left <- sum(cohort$excl_censored & cohort$outcome_fac == "censored - left CHS")
 
-
-
-ex_mes <- paste(ex_mes, paste("During the follow up,", fu_died, 
-                              "(", round(100*fu_died/fu_total,2),"%) died and",
-                              fu_left, 
-                              "(", round(100*fu_left/fu_total,2),"%) left CHS."))
+ex_mes <- log_step(ex_mes, "During the", paste0(fu_y, "-year"), "window and before any rehospitalization,",
+                   fu_died, "(", round(100*fu_died/fu_total,2),"%) died and",
+                   fu_left, "(", round(100*fu_left/fu_total,2),"%) left CHS; they were excluded.")
 
 cohort <- cohort %>%
-  filter(!(outcome_fac %in% c("censored - death","censored - left CHS")))
+  filter(!excl_censored)
 
-ex_mes <- paste(ex_mes, "A total of", nrow(cohort), "were analyzed")
+### Checks on the final outcome definition ----
+stopifnot(
+  all(cohort$outcome_fac %in% c("rehospitalization", "end of follow-up window")),
+  all((cohort$outcome == 1) == (cohort$outcome_fac == "rehospitalization")),
+  all(cohort$time <= f_u_time),
+  all(cohort$time > landmark_days),  # TODO(landmark-30d)
+  all(cohort$outcome_window_end <= end_fu_date),
+  !anyDuplicated(cohort$id)
+)
+
+ex_mes <- log_step(ex_mes, "A total of", nrow(cohort), "patients were analyzed, of whom",
+                   sum(cohort$outcome == 1),
+                   "(", round(100*mean(cohort$outcome == 1), 2), "%) were rehospitalized",
+                   "between day", landmark_days + 1, "and", fu_y, "years after discharge.")
 writeLines(ex_mes, "export/consort.txt")
+
+# Exclusion flags are not predictors: drop them before saving.
+cohort <- cohort %>%
+  select(-starts_with("excl_"))
 
 # Save final cohort ----
 save(cohort, file = "data/cohort.RData")
+
+writeLines(capture.output(sessionInfo()), "export/session_info_01_data_cleaning.txt")

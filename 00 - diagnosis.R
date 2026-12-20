@@ -1,12 +1,23 @@
 # ============================================================================ #
+# Script: 00 - diagnosis.R
+# Purpose: Read diagnoses.parquet, split multi-code rows, normalise ICD-10
+#          codes and flag psychosis codes, mental-health groups and the
+#          delirium/dementia/neurodegenerative exclusion codes.
+# Output: data/all_diag.RData (used by 01 - data cleaning.R).
+# ============================================================================ #
+
+# ============================================================================ #
 # Load Required Packages
 # ============================================================================ #
-libpath <- file.path("C:", "Users", "v-dorat","AppData","Local", 
-                     "R","win-library", "4.2")
-df_path <- file.path("", "", "10.100.117.220","Projects$","R09-Geha", 
-                     "R09-Psychosis_Rehospitaliz_Predict_Amir",
-                     "Classification", "data", "raw") 
-library(tidyverse, lib = libpath)
+# Optional custom R library: set PSYCH_REHOSP_RLIB (see 00 - functions.R).
+rlib <- Sys.getenv("PSYCH_REHOSP_RLIB", "")
+if (nzchar(rlib)) .libPaths(c(rlib, .libPaths()))
+rm(rlib)
+# Raw parquet extracts: set PSYCH_REHOSP_RAW (default data/raw).
+df_path <- Sys.getenv("PSYCH_REHOSP_RAW", "data/raw")
+dir.create("data", showWarnings = FALSE, recursive = TRUE)
+dir.create("export", showWarnings = FALSE, recursive = TRUE)
+library(tidyverse)
 library(arrow)
 library(purrr)
 library(furrr)
@@ -437,3 +448,5 @@ all_diag %>%
     sort = TRUE
   ) %>%
   print(n = 100)
+
+writeLines(capture.output(sessionInfo()), "export/session_info_00_diagnosis.txt")

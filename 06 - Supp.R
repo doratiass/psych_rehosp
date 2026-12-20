@@ -1,12 +1,27 @@
 # ============================================================================ #
-# Load Required Packages
+# Script: 06 - Supp.R
+# Purpose: Supplementary outputs: variable metadata (Supplementary Table 3),
+#          recalibration map of the model probabilities, a random-outcome
+#          sanity check, and the patient export for the rating app.
+# Inputs: data/model_data.RData (from 02 - model_fitting.R).
+# Outputs: export/supp_tbl_3_variables.csv, export/model_recalibration.csv,
+#          export/random_outcome_check.csv, export/ranking_app_patients.csv.
 # ============================================================================ #
-library(tidyverse)
-library(survival)
-library(survminer)
 
 # ============================================================================ #
-# Supp table 1 -----------------------------------------------------------------
+# Load Required Packages
+# ============================================================================ #
+source("00 - functions.R")   # tidyverse, tidymodels, thresh_other, new_sep_names, n_boot
+library(probably)            # cal_apply(), cal_estimate_logistic()
+library(survival)
+library(survminer)
+dir.create("export", showWarnings = FALSE, recursive = TRUE)
+
+# ml_df, df_train, df_test, xgb_rec, final_xgb_fit, xgb_train_fit
+load("data/model_data.RData")
+
+# ============================================================================ #
+# Supplementary Table 3: variable metadata --------------------------------------
 # ============================================================================ #
 describe_df_base <- function(df, max_levels = 50, digits = 3) {
   type_of <- function(x) {
@@ -63,7 +78,7 @@ describe_df_base <- function(df, max_levels = 50, digits = 3) {
 
 # usage:
 meta_tbl <- describe_df_base(ml_df %>% select(-id))
-write_csv(meta_tbl, "export/supp_tbl_1.csv")
+write_csv(meta_tbl, "export/supp_tbl_3_variables.csv")
 
 # ============================================================================ #
 # Model prob calibration -------------------------------------------------------
@@ -76,36 +91,63 @@ tibble(
   write_csv("export/model_recalibration.csv")
 
 # ============================================================================ #
-# Random test ----------------------------------------------------------------
+# Random-outcome sanity check --------------------------------------------------
 # ============================================================================ #
+# Permute the outcome in the test set; the model's ROC-AUC against a random
+# outcome should be ~0.5 (CI covering 0.5).
+random_check_seed <- 2024
+
+# Same baking as in 04 - model explanation.R: recipe prepped on the training data
+xgb_rec_prep <- prep(xgb_rec, training = df_train)
+
+set.seed(random_check_seed)
 ran_test <- df_test %>%
-  mutate(outcome = sample(df_test$outcome))
+  mutate(outcome = sample(outcome))   # keeps factor levels c("1", "0")
 
-bs_ran <- bootstraps(ran_test %>%
-                       mutate(.pred_1 = 1-predict(extract_fit_engine(final_xgb_fit), ran_test %>%
-                                                    bake(
-                                                      xgb_rec_prep,
-                                                      has_role("predictor"),
-                                                      new_data = .,
-                                                      composition = "matrix"
-                                                    ))), times = 1000)
+ran_test_x <- bake(
+  xgb_rec_prep,
+  has_role("predictor"),
+  new_data = ran_test,
+  composition = "matrix"
+)
 
-sum_models_ran <- bs_ran %>%
-  mutate(
-    roc = map_dbl(splits, bootstrap_roc)
-  ) %>%
-  pivot_longer(cols = !c(splits, id), values_to = "val", names_to = "par") %>%
-  group_by(par) %>%
-  mutate(model = model_names[i])
+raw_pred <- predict(extract_fit_engine(final_xgb_fit), ran_test_x)
 
-sum_models_ran %>%
-  filter(par == "roc") %>%
-  group_by(model) %>%
-  summarise(
-    mean = mean(val),
-    ul = quantile(val, 0.975),
-    ll = quantile(val, 0.025)
-  ) 
+# Orientation of the raw booster output depends on the parsnip/xgboost versions:
+# older parsnip codes the first outcome level ("1") as 0, so the booster returns
+# P(outcome == "0") and .pred_1 = 1 - raw; recent versions (e.g. parsnip 1.6 +
+# xgboost 3.x) return P(outcome == "1") directly. Resolve it from the fitted
+# workflow's own probabilities (which do not depend on the permuted outcome).
+wf_pred_1 <- predict(extract_workflow(final_xgb_fit), ran_test, type = "prob")$.pred_1
+if (isTRUE(all.equal(raw_pred, wf_pred_1, tolerance = 1e-6))) {
+  ran_test$.pred_1 <- raw_pred
+} else if (isTRUE(all.equal(1 - raw_pred, wf_pred_1, tolerance = 1e-6))) {
+  ran_test$.pred_1 <- 1 - raw_pred
+} else {
+  stop("Raw XGBoost predictions do not match the workflow probabilities: check the baking.")
+}
+
+set.seed(random_check_seed)
+bs_ran <- bootstraps(ran_test, times = n_boot)
+
+ran_auc_boot <- map_dbl(
+  bs_ran$splits,
+  ~ roc_auc(analysis(.x), truth = outcome, .pred_1, event_level = "first")$.estimate
+)
+
+random_outcome_check <- tibble(
+  check = "ROC-AUC of model predictions vs permuted test-set outcome",
+  n = nrow(ran_test),
+  n_events = sum(ran_test$outcome == "1"),
+  auc = roc_auc(ran_test, truth = outcome, .pred_1, event_level = "first")$.estimate,
+  auc_boot_mean = mean(ran_auc_boot, na.rm = TRUE),
+  ci_lower = quantile(ran_auc_boot, 0.025, na.rm = TRUE, names = FALSE),
+  ci_upper = quantile(ran_auc_boot, 0.975, na.rm = TRUE, names = FALSE),
+  n_boot = n_boot,
+  seed = random_check_seed
+)
+print(random_outcome_check)
+write_csv(random_outcome_check, "export/random_outcome_check.csv")
 
 # ============================================================================ #
 # Test for rank app ------------------------------------------------------------
@@ -138,4 +180,9 @@ test_app <- bake(
 
 
 
-write_csv(test_app, "ranking_app/data/patients.csv")
+# Real patient-level rows: write to export/ (git-ignored), NOT to the tracked
+# mock file ranking_app/data/patients.csv. On the secure server, copy this file
+# to <PSYCH_RANKING_APP_ROOT>/data/patients.csv to run the rating app.
+write_csv(test_app, "export/ranking_app_patients.csv")
+
+writeLines(capture.output(sessionInfo()), "export/session_info_06_supp.txt")
