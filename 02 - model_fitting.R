@@ -1,22 +1,10 @@
 # ============================================================================ #
-# Script: 02 - model_fitting.R
-# Purpose: Build the modelling data frame, Table 1, the train/test split
-#          (reconstructed from the psychiatrist-rated case IDs), Boruta feature
-#          selection, XGBoost tuning and the final fit.
-# Inputs: data/cohort.RData, data/ranking/*.csv (psychiatrist rating files).
-# Outputs: export/tbl_1.docx, export/split_summary.csv, data/model_data.RData,
-#          data/final_xgb_fit.rds, export/xgb_model.json.
-# ============================================================================ #
-
-# ============================================================================ #
 # Load Required Packages
 # ============================================================================ #
 source("00 - functions.R")
 library(gtsummary)
-library(Boruta)
+library(Boruta, lib = libpath)
 library(doParallel)
-dir.create("data", showWarnings = FALSE, recursive = TRUE)
-dir.create("export", showWarnings = FALSE, recursive = TRUE)
 
 # ============================================================================ #
 # Build Model Data Frame -------------------------------------------------------
@@ -80,86 +68,25 @@ tbl_1 %>%
 # ---------------------------------------------------------------------------- #
 ## Create ML Data --------------------------------------------------------------
 # ---------------------------------------------------------------------------- #
-# HOW THE TRAIN/TEST SPLIT IS RECONSTRUCTED
-# The original 75/25 random split was made with
-#   initial_split(ml_df, strata = outcome)
-# BEFORE set.seed() was called, so it cannot be regenerated. Every patient in
-# that test set was exported to the psychiatrist rating app (ranking_app/) and
-# rated. The test set is therefore rebuilt from the rated case IDs in
-# data/ranking/*.csv with rsample::make_splits():
-#   test  = patients in the current ml_df whose id was rated;
-#   train = all other patients in the current ml_df.
-# Consequences: rated patients who are no longer in the cohort (after cohort or
-# outcome changes) drop out of the test set, and patients who are newly
-# eligible (never part of the original split) go to the training set.
+# Create stratified train/test split and cross-validation folds
 set.seed(2020)
+# df_split <- initial_split(ml_df, strata = outcome) # Ensure balanced outcomes
 
 rank_path <- "data/ranking"
-rankers <- list.files(rank_path, pattern = "\\.csv$", full.names = TRUE)
-if (length(rankers) == 0) {
-  stop("No rating files found in ", rank_path, ": the test set cannot be rebuilt.")
-}
-ratings_raw <- map_dfr(rankers, ~read_csv(.x, show_col_types = FALSE,
+rankers <- list.files(rank_path)
+ratings_raw <- map_dfr(rankers, ~read_csv(file.path(rank_path, .x), show_col_types = FALSE,
                                           col_types = cols(.default = col_character())))
-
-# Validate the rating files
-stopifnot("case_id" %in% names(ratings_raw))
-ratings_raw <- ratings_raw %>%
-  mutate(case_id = str_squish(case_id))
-n_missing_case_id <- sum(is.na(ratings_raw$case_id) | ratings_raw$case_id == "")
-if (n_missing_case_id > 0) {
-  stop(n_missing_case_id, " rating rows have a missing case_id.")
-}
-stopifnot(!anyDuplicated(ml_df$id))
-
-rated_ids <- unique(ratings_raw$case_id)
-rated_in_cohort <- intersect(rated_ids, ml_df$id)
-rated_not_in_cohort <- setdiff(rated_ids, ml_df$id)
-message(
-  "Rating files: ", length(rankers), "; unique rated case IDs: ", length(rated_ids),
-  "; in current ml_df (test set): ", length(rated_in_cohort),
-  "; rated but no longer in the cohort: ", length(rated_not_in_cohort),
-  " (earlier runs: 447 rated, 433 linked; expected to change after the cohort/outcome fixes)."
-)
 
 df_split <- rsample::make_splits(
   x = list(
-    analysis   = which(!ml_df$id %in% rated_ids),
-    assessment = which(ml_df$id %in% rated_ids)
+    analysis   = which(!ml_df$id %in% ratings_raw$case_id),
+    assessment = which(ml_df$id %in% ratings_raw$case_id)
   ),
   data = ml_df
 )
 
 df_train <- training(df_split)
 df_test <- testing(df_split)
-
-# Split checks: no overlap, and train + test cover ml_df exactly
-stopifnot(
-  length(intersect(df_train$id, df_test$id)) == 0,
-  nrow(df_train) + nrow(df_test) == nrow(ml_df),
-  setequal(c(df_train$id, df_test$id), ml_df$id),
-  setequal(df_test$id, rated_in_cohort)
-)
-
-split_summary <- bind_rows(
-  df_train %>% mutate(set = "train"),
-  df_test %>% mutate(set = "test")
-) %>%
-  group_by(set) %>%
-  summarise(
-    n = n(),
-    n_events = sum(outcome == "1"),
-    pct_events = round(100 * n_events / n, 1),
-    .groups = "drop"
-  ) %>%
-  mutate(
-    n_rated_ids = length(rated_ids),
-    n_rated_not_in_cohort = length(rated_not_in_cohort)
-  ) %>%
-  arrange(desc(set))
-print(split_summary)
-write_csv(split_summary, file.path("export", "split_summary.csv"))
-
 df_train_cv <- vfold_cv(df_train, v = 10, strata = outcome)
 
 # ============================================================================ #
@@ -312,6 +239,4 @@ save(ml_df, df_split, df_train, df_test,
 xgb_engine <- extract_fit_engine(final_xgb_fit)
 xgboost::xgb.save(xgb_engine, file.path("export","xgb_model.json"))
 saveRDS(final_xgb_fit, file.path("data","final_xgb_fit.rds"))
-
-writeLines(capture.output(sessionInfo()), "export/session_info_02_model_fitting.txt")
 

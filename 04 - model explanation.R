@@ -13,11 +13,6 @@
 source("00 - functions.R")
 library(shapviz)
 library(ggpubr)
-dir.create("export", showWarnings = FALSE, recursive = TRUE)
-
-# xgb_rec, df_train, final_xgb_fit (from 02 - model_fitting.R)
-load("data/model_data.RData")
-
 set.seed(45)
 cat("\f")
 
@@ -27,11 +22,17 @@ cat("\f")
 # ---------------------------------------------------------------------------- #
 ## SHAP data -------------------------------------------------------------------
 # ---------------------------------------------------------------------------- #
+fitted_wf <- extract_workflow(final_xgb_fit)
+
+fitted_rec <- extract_recipe(
+  fitted_wf,
+  estimated = TRUE
+)
+
 xgb_shap_data <- bake(
-  xgb_rec %>%
-    prep(),
-  has_role("predictor"),
+  fitted_rec,
   new_data = df_train,
+  has_role("predictor"),
   composition = "matrix"
 )
 
@@ -51,6 +52,10 @@ shap_imp_bar_xgb <- sv_importance(
   max_display = 15
 )  +
   scale_y_discrete(labels = vars_label) +
+  labs(
+    x = "Mean absolute SHAP value",
+    y = NULL
+  ) +
   theme_classic() +
   plot_theme
 
@@ -61,6 +66,11 @@ shap_imp_bee_xgb <- sv_importance(
   max_display = 15
 )  +
   scale_y_discrete(labels = vars_label) +
+  labs(
+    x = "SHAP value (log-odds)",
+    y = NULL,
+    color = "Feature value"
+  ) +
   theme_classic() +
   plot_theme
 
@@ -88,7 +98,7 @@ dep_plot <- function(var, shap = shap_xgb, col = "dmg_sex_@_Male", x_lim = NULL)
     alpha = 0.5,
     interactions = FALSE
   ) -> dp_line_1
-
+  
   sv_dependence(
     shap,
     v = var,
@@ -96,14 +106,19 @@ dep_plot <- function(var, shap = shap_xgb, col = "dmg_sex_@_Male", x_lim = NULL)
     alpha = 0.5,
     interactions = TRUE
   ) -> dps_int_line_1
-
+  
   dp_line_1 +
-   # scale_color_brewer(palette = color_pal) +
+    # scale_color_brewer(palette = color_pal) +
     geom_line(data = dps_int_line_1$data, color = "black", linewidth = 1) +
     coord_cartesian(xlim = x_lim) +
     labs(x = label_get(var),
          color = "Sex") +
     theme_classic(base_size = 14) +
+    labs(
+      x = label_get(var),
+      y = "SHAP value (log-odds)",
+      color = "Sex"
+    ) +
     plot_theme +
     theme(legend.position = "bottom")
 }
@@ -118,28 +133,29 @@ legend_theme <- theme(
 )
 
 fig4_plot <- ggarrange(ggarrange(shap_imp_bar_xgb,
-                    shap_imp_bee_xgb +
-                      rremove("y.axis") +
-                      rremove("y.text") +
-                      rremove("y.ticks"),
-                    labels = "AUTO",
-                    ncol = 2, nrow = 1),
-          ggarrange(
-            dep_plot("adms_age") + legend_theme,
-            dep_plot("adms_length", x_lim = c(0,120)) + legend_theme,
-            labels = c("C", "D"),
-            common.legend = TRUE,
-            legend = "bottom",
-
-            ncol = 2,
-            nrow = 1
-          ),
-          nrow = 2,
-          font.label = list(size = 20, color = "black", face = "bold")
-          )
+                                 shap_imp_bee_xgb +
+                                   rremove("y.axis") +
+                                   rremove("y.text") +
+                                   rremove("y.ticks"),
+                                 labels = "AUTO",
+                                 ncol = 2, nrow = 1),
+                       ggarrange(
+                         dep_plot("adms_age") + legend_theme,
+                         dep_plot("adms_length", x_lim = c(0,120)) + legend_theme,
+                         labels = c("C", "D"),
+                         common.legend = TRUE,
+                         legend = "bottom",
+                         
+                         ncol = 2,
+                         nrow = 1
+                       ),
+                       nrow = 2,
+                       font.label = list(size = 20, color = "black", face = "bold")
+)
 fig4_plot
 
 ggsave(filename = file.path("export","fig4.pdf"), plot = fig4_plot,
        width = 40, height = 26, dpi = 300, units = "cm", bg = "white")
 
 writeLines(capture.output(sessionInfo()), "export/session_info_04_model_explanation.txt")
+

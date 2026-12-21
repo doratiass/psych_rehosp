@@ -12,13 +12,9 @@
 # Load Required Packages
 # ============================================================================ #
 source("00 - functions.R")   # tidyverse, tidymodels, thresh_other, new_sep_names, n_boot
-library(probably)            # cal_apply(), cal_estimate_logistic()
+library(tidyverse)
 library(survival)
 library(survminer)
-dir.create("export", showWarnings = FALSE, recursive = TRUE)
-
-# ml_df, df_train, df_test, xgb_rec, final_xgb_fit, xgb_train_fit
-load("data/model_data.RData")
 
 # ============================================================================ #
 # Supplementary Table 3: variable metadata --------------------------------------
@@ -152,37 +148,38 @@ write_csv(random_outcome_check, "export/random_outcome_check.csv")
 # ============================================================================ #
 # Test for rank app ------------------------------------------------------------
 # ============================================================================ #
-nominal_predictors_except_diag <- df_train %>%
-  select(
-    where(~ is.character(.x) | is.factor(.x)),
-    -diag_facility, -id
-  ) %>%
-  colnames()
-
-test_app_prep <- recipe(outcome ~ ., data = df_train) %>%
-  update_role(id, new_role = "ID") %>%
-  step_date(all_date_predictors(), features = c("month", "dow"), keep_original_cols = FALSE) %>% 
-  step_zv(all_predictors()) %>%
-  step_novel(all_nominal_predictors()) %>%
-  step_other(all_of(nominal_predictors_except_diag), threshold = thresh_other) %>%
-  # step_other(all_nominal_predictors(), threshold = thresh_other) %>%
-  step_unknown(all_nominal_predictors()) %>%
-  step_dummy(all_nominal_predictors(), one_hot = TRUE, naming = new_sep_names) %>%
-  prep(strings_as_factors = FALSE)
-
-test_app <- bake(
-  test_app_prep,
-  #has_role("predictor"),
-  new_data = df_test,
-  composition = "tibble"
-) %>%
-  mutate(model_prediction = predict(final_xgb_fit %>% extract_workflow(), df_test, type = "prob")$.pred_1)
-
-
-
-# Real patient-level rows: write to export/ (git-ignored), NOT to the tracked
-# mock file ranking_app/data/patients.csv. On the secure server, copy this file
-# to <PSYCH_RANKING_APP_ROOT>/data/patients.csv to run the rating app.
-write_csv(test_app, "export/ranking_app_patients.csv")
+# nominal_predictors_except_diag <- df_train %>%
+#   select(
+#     where(~ is.character(.x) | is.factor(.x)),
+#     -diag_facility, -id
+#   ) %>%
+#   colnames()
+# 
+# test_app_prep <- recipe(outcome ~ ., data = df_train) %>%
+#   update_role(id, new_role = "ID") %>%
+#   step_date(all_date_predictors(), features = c("month", "dow"), keep_original_cols = FALSE) %>% 
+#   step_zv(all_predictors()) %>%
+#   step_novel(all_nominal_predictors()) %>%
+#   step_other(all_of(nominal_predictors_except_diag), threshold = thresh_other) %>%
+#   # step_other(all_nominal_predictors(), threshold = thresh_other) %>%
+#   step_unknown(all_nominal_predictors()) %>%
+#   step_dummy(all_nominal_predictors(), one_hot = TRUE, naming = new_sep_names) %>%
+#   prep(strings_as_factors = FALSE)
+# 
+# test_app <- bake(
+#   test_app_prep,
+#   #has_role("predictor"),
+#   new_data = df_test,
+#   composition = "tibble"
+# ) %>%
+#   mutate(model_prediction = predict(final_xgb_fit %>% extract_workflow(), df_test, type = "prob")$.pred_1)
+# 
+# 
+# 
+# # Real patient-level rows: write to export/ (git-ignored), NOT to the tracked
+# # mock file ranking_app/data/patients.csv. On the secure server, copy this file
+# # to <PSYCH_RANKING_APP_ROOT>/data/patients.csv to run the rating app.
+# write_csv(test_app, "export/ranking_app_patients.csv")
 
 writeLines(capture.output(sessionInfo()), "export/session_info_06_supp.txt")
+

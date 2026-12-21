@@ -38,7 +38,6 @@ load("data/model_data.RData")
 set.seed(45)
 cat("\f")
 
-
 # ============================================================================ #
 # Create prediction DF ---------------------------------------------------------
 # ============================================================================ #
@@ -438,7 +437,7 @@ sums_plot
 
 ggsave(
   filename = file.path("export", "fig1.pdf"),
-  plot = sums_plot,
+  plot = ggplot2::last_plot(),
   width = 40,
   height = 20,
   dpi = 300,
@@ -447,7 +446,7 @@ ggsave(
 )
 
 # ============================================================================ #
-# Figure 3: subgroup calibration-in-the-large ----------------------------------
+# Figure 2 ---------------------------------------------------------------------
 # ============================================================================ #
 fair_df <- left_join(
   testing(final_xgb_fit$splits[[1]]),
@@ -480,31 +479,40 @@ prot_var <- list(Sector = "dmg_sector",
                  `Birth Place` = "dmg_birth_place")
 
 ml_group_cal <- group_cal(fair_df, prot_var, xmin = 0.15, xmax = 0.6) +
-  ggtitle("Machine-learning model")
+  ggtitle("Machine-leaning model")
 md_group_cal <- group_cal(fair_df, prot_var, pred_col = "md_pred", xmin = 0.15, xmax = 0.6) +
   ggtitle("Psychiatrists-estimated risk")
 
-fig3_plot <- ggpubr::ggarrange(
+ggpubr::ggarrange(
   ml_group_cal,
   md_group_cal,
   nrow = 1
 )
-fig3_plot
 
-# Manuscript Fig. 3 (was saved as fig2.pdf)
-ggsave(filename = file.path("export","fig3.pdf"), plot = fig3_plot,
+ggsave(filename = file.path("export","fig2.pdf"), plot = ggplot2::last_plot(), 
        width = 35, height = 20, dpi = 300, units = "cm", bg = "white")
 
 # ============================================================================ #
-# Figure 2: decision curve analysis (DCA) --------------------------------------
+# DCA ---------------------------------------------------------
 # ============================================================================ #
+med_model <- glm(
+  I(outcome == "1") ~ med_post_hosp_n_antipsychotics,
+  data = df_train,
+  family = binomial()
+)
+
+analysis_df <- analysis_df %>%
+  mutate(
+    med_pred = predict(
+      med_model,
+      newdata = analysis_df,
+      type = "response"
+    )
+  )
 
 dc_plot_df <- dcurves::dca(
-  outcome_num ~ md_score_mean +
-    ml_pred +
-    med_post_hosp_n_antipsychotics,
-  data = analysis_df,
-  as_probability = c("med_post_hosp_n_antipsychotics")
+  outcome_num ~ ml_pred + md_score_mean + med_pred,
+  data = analysis_df
 ) %>%
   standardized_net_benefit() %>%
   as_tibble() %>%
@@ -513,24 +521,24 @@ dc_plot_df <- dcurves::dca(
       case_when(
         label == "md_score_mean" ~ "Psychiatrists ratings",
         label == "ml_pred" ~ "Model predictions",
-        label == "med_post_hosp_n_antipsychotics" ~ "Post-discharge antipsychotic (count)",
-        label == "Treat All" ~ "Assume everyone will be rehospitalized",
-        label == "Treat None" ~ "Assume no one will be rehospitalized",
+        label == "med_pred" ~ "Post-discharge antipsychotic (count)",
+        label == "Treat All" ~ "Assume everyone will rehospitalized",
+        label == "Treat None" ~ "Assume no one will rehospitalized",
         TRUE ~ label
       ),
       levels = c(
         "Model predictions",
         "Psychiatrists ratings",
         "Post-discharge antipsychotic (count)",
-        "Assume everyone will be rehospitalized",
-        "Assume no one will be rehospitalized"
+        "Assume everyone will rehospitalized",
+        "Assume no one will rehospitalized"
       )
     ),
     inx = as.numeric(label)
   ) %>%
   dplyr::filter(!is.na(standardized_net_benefit))
 
-fig2_plot <- dc_plot_df %>%
+dc_plot_df %>%
   ggplot(aes(x = threshold, y = standardized_net_benefit, color = label)) +
   # geom_area(
   #   data = dc_plot_df %>%
@@ -572,17 +580,14 @@ fig2_plot <- dc_plot_df %>%
   plot_theme +
   scale_color_brewer(palette = color_pal) +
   theme(legend.position = "none")
-fig2_plot
 
-# Manuscript Fig. 2 (was saved as fig3.pdf)
+
 ggsave(
-  filename = file.path("export", "fig2.pdf"),
-  plot = fig2_plot,
+  filename = file.path("export", "fig3.pdf"),
+  plot = ggplot2::last_plot(),
   width = 20,
   height = 20,
   dpi = 300,
   units = "cm",
   bg = "white"
 )
-
-writeLines(capture.output(sessionInfo()), "export/session_info_03_model_evaluation.txt")
