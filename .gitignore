@@ -1,0 +1,25 @@
+# R session artifacts
+.RData
+.RDataTmp
+.Rhistory
+.Rapp.history
+.Rproj.user/
+
+# macOS
+.DS_Store
+
+# Patient-level data and analysis outputs: never commit
+data/*
+!data/.gitkeep
+export/*
+!export/.gitkeep
+
+# Rating app: real rating files and admin files (credentials, model files)
+ranking_app/data/rankings/
+ranking_app/data/ranking_*.csv
+ranking_app/data/user_rank_*.csv
+ranking_app/admin/
+
+# Local-only projects and environments
+risk_calc_app/
+.venv/

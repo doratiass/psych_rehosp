@@ -1,3 +1,9 @@
+# ============================================================================ #
+# Script: 00 - functions.R
+# Purpose: Shared packages, lookup tables, parameters, labels and helper
+#          functions; sourced by scripts 01-06.
+# ============================================================================ #
+
 libpath <- file.path("C:", "Users", "v-dorat","AppData","Local", 
                      "R","win-library", "4.2")
 library(tidyverse, lib = libpath)
@@ -70,6 +76,7 @@ facility_lkp <- tribble(
   "איתנים",               "Eitanim Mental Health Center",               "Psychiatric"
 ) %>%
   distinct()
+
 
 dept_lkp <- tribble(
   ~hebrew,               ~department,
@@ -160,6 +167,7 @@ ref_lkp  <- tribble(
   "שרותי רווחה",        "Social services",
   "הוראת מנהל נוער",    "Order - youth manager"
 )
+
 
 visit_prof_lkp <- tribble(
   ~hebrew,                         ~visit_prof,
@@ -360,7 +368,6 @@ ctl_grid <- control_grid(
 
 vars_dict <- tibble(
   # ED utilization (mental health)
-  "er_mh_n"        = "Mental health ED visits (count)",
   "er_mh_diff_fac" = "Mental health ED visits at different facilities (count)",
   
   # Labs during index hospitalization
@@ -373,32 +380,64 @@ vars_dict <- tibble(
   "labs_hosp_val_inf_04_eosinophils" = "Eosinophils during hospitalization",
   "labs_hosp_val_met_01_glucose"     = "Glucose during hospitalization",
   "labs_hosp_val_ren_01_creatinine"  = "Creatinine during hospitalization",
-  "labs_hosp_val_ren_02_urea"        = "Urea/BUN during hospitalization",
   "labs_hosp_val_inf_05_crp"         = "CRP during hospitalization",
+  "labs_hosp_val_ren_02_urea" =
+    "Urea/BUN during index hospitalization",
   
   # Medications
   "med_in_hosp_antipsychotics" = "Meds in hospitalization: antipsychotics",
   "med_in_hosp_cardiovascular" = "Meds in hospitalization: cardiovascular drugs",
   
+  "med_post_hosp_none" =
+    "No antipsychotic dispensation",
+  
+  "med_post_hosp_n_antipsychotics" =
+    "Number of distinct antipsychotics dispensed",
+  
+  "med_post_hosp_n_inj" =
+    "Injectable antipsychotic dispensations",
+  
+  "med_post_hosp_fga" =
+    "First-generation antipsychotic dispensation",
+  
+  "med_post_hosp_sga" =
+    "Second-generation antipsychotic dispensation",
+  
+  "med_post_hosp_thioxanthene_derivatives" =
+    "Thioxanthene antipsychotic dispensations",
+  
   "med_post_hosp_diazepines_oxazepines_thiazepines_and_oxepines" =
-    "Medications at discharge: benzodiazepines",
-  "med_post_hosp_thioxanthene_derivatives" = "Medications at discharge: thioxanthene derivatives",
-  "med_post_hosp_fga" = "Medications at discharge: FGA",
-  "med_post_hosp_sga" = "Medications at discharge: SGA",
-  "med_post_hosp_n_antipsychotics" = "Antipsychotic at discharge (count)",
-  "med_post_hosp_n_inj"            = "Long-acting injectable antipsychotic administrations at discharge (count)",
-  "med_post_hosp_none"             = "No antipsychotic treatment at discharge ",
+    "N05AH antipsychotic dispensations (excluding clozapine)",
   
   # Imaging
   "img_in_head" = "Head imaging performed during index hospitalization",
   
   # Admission / hospitalization characteristics
-  "adms_age"    = "Age (years)",
   "adms_time"   = "Time of admission",
-  "adms_length" = "Length of stay (days)",
   "adms_dow" = "Admission day of the week",
   "adms_month" = "Admission month",
   
+  "adms_age"    = "Age (years)",
+  "adms_length" = "Length of index hospitalization (days)",
+  "adms_ref"    = "Admission source",
+  
+  "adms_department_@_Mental.health" =
+    "Psychiatric ward admission",
+  
+  "adms_department_@_Internal.medicine" =
+    "Internal medicine ward admission",
+  
+  "adms_department_@_other" =
+    "Other admission department",
+  
+  "adms_release_@_Discharge...home" =
+    "Discharge home",
+  
+  "adms_release_@_Transfer" =
+    "Transfer to another care setting",
+  
+  "adms_ref_@_ER" =
+    "Admission through the emergency department",
   # Demographics (one-hot encoded)
   "dmg_sex" = "Sex (M)",
   "dmg_sex_@_Female"   = "Sex: Female",
@@ -428,23 +467,12 @@ vars_dict <- tibble(
   "dmg_periphery_@_other"        = "Periphery index: Other",
   "dmg_periphery_@_unknown"      = "Periphery index: Unknown",
   
-  # Admission department
-  "adms_department" = "Admission department",
-  "adms_department_@_Internal.medicine" = "Admission: Internal medicine",
-  "adms_department_@_Mental.health"     = "Admission: Psychiatric ward",
-  "adms_department_@_other"             = "Admission: Other",
-  "adms_department_@_unknown"           = "Admission: Unknown",
-  
   # Prior diagnosis timing
   "past_diag_time_diseases_of_the_genitourinary_system" =
     "Prior genitourinary disease diagnosis",
-  
-  # Admission source / referral
-  "adms_ref" = "Admission refference",
-  "adms_ref_@_ER"      = "Admission source: Emergency department",
-  "adms_ref_@_Other"   = "Admission source: Other",
-  "adms_ref_@_other"   = "Admission source: Other (alt coding)",
-  "adms_ref_@_unknown" = "Admission source: Unknown",
+  "past_diag_time_diseases_of_the_circulatory_system" =
+    "Time since last circulatory disease diagnosis (days)",
+
   
   # Admission diagnosis
   "diag_psychosis_non_organic" = "Index admission diagnosis: non-organic psychotic disorder",
@@ -456,24 +484,30 @@ vars_dict <- tibble(
   
   # Discharge disposition
   "adms_release" = "Discharge",
-  "adms_release_@_Discharge...home" = "Discharge destination: Home",
-  "adms_release_@_Transfer"         = "Discharge destination: Transfer",
   "adms_release_@_other"            = "Discharge destination: Other",
   "adms_release_@_unknown"          = "Discharge destination: Unknown",
   
   # Outpatient visits
-  "visit_type_primary_medicine"  = "Primary care visits",
-  "visit_type_outpatient_clinics" = "Specialty outpatient visits",
+  "visit_type_nursing" =
+    "Nursing visits",
   
+  "visit_type_primary_medicine" =
+    "Primary care visits",
+  
+  "visit_type_outpatient_clinics" =
+    "Specialty outpatient visits",
+  
+  "er_mh_n" =
+    "Mental health emergency department visits",
   # Medication history
   "med_out_time_cardiovascular"  = "Cardiovascular medication use"
+  
 ) %>%
   pivot_longer(
     cols = 1:ncol(.),
     names_to  = "var",
     values_to = "name"
   )
-
 
 
 
@@ -629,7 +663,7 @@ ici_estimate <- function(y, p) {
 calibration_measures <- function(data, prob_col) {
   p <- clamp_prob(data[[prob_col]])
   y <- data$outcome_num
-
+  
   tibble(
     metric = c("brier_score", "ici", "int", "slope"),
     estimate = c(
@@ -691,6 +725,7 @@ calibration_ci_summary <- function(calibration_bootstrap) {
     )
 }
 
+
 calibration_performance_table <- function(
     calibration_estimates,
     calibration_ci,
@@ -737,18 +772,29 @@ calibration_performance_table <- function(
     )
 }
 
-# Computes the intercept of the linear model regressing observed outcome on predictions.
 coef_int <- function(y, x) {
-  z = tibble(x = x, y = y)
-  lm_cal <- lm(y ~ x, data = z)
-  return(round(lm_cal$coefficients[1], 2))
+  
+  lp <- qlogis(clamp_prob(x))
+  
+  fit <- glm(
+    y ~ 1 + offset(lp),
+    family = binomial()
+  )
+  
+  unname(coef(fit)[1])
 }
 
-# Computes the slope of the linear model regressing observed outcome on predictions.
+
 coef_slope <- function(y, x) {
-  z = tibble(x = x, y = y)
-  lm_cal <- lm(y ~ x, data = z)
-  return(round(lm_cal$coefficients[2], 2))
+  
+  lp <- qlogis(clamp_prob(x))
+  
+  fit <- glm(
+    y ~ lp,
+    family = binomial()
+  )
+  
+  unname(coef(fit)[2])
 }
 
 cal_plot_ml_md <- function(
@@ -811,10 +857,6 @@ cal_plot_ml_md <- function(
   
   return(plot) # Return the calibration plot.
 }
-
-
-
-
 
 
 

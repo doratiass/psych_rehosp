@@ -1,12 +1,16 @@
 # ============================================================================ #
-# Script: 04 - ml_vs_md.R
-# Purpose: Compare psychiatrist-assigned rehospitalization risk ratings with
-#          existing ML model predictions for the same rated patients.
-# Inputs: data/model_data.RData and/or ranking_app/data/patients.csv, plus
-#         psychiatrist rating CSV files containing user, case, rating, and time
-#         fields.
-# Outputs: data/ml_vs_md_data.RData, export/ml_vs_md_*.csv, and up to two
-#          figures comparing ML and psychiatrist performance.
+# Script: 03 - model evaluation.R
+# Purpose: Compare the XGBoost model with psychiatrist-estimated risk on the
+#          same rated test-set patients: ROC-AUC (bootstrap CIs), calibration
+#          (Brier, ICI, intercept, slope), inter-rater agreement (ICC),
+#          subgroup calibration-in-the-large and decision curve analysis.
+# Inputs: data/model_data.RData (from 02 - model_fitting.R) and the
+#         psychiatrist rating CSV files in data/ranking/.
+# Outputs: export/ml_vs_md_rating_design.csv, export/ml_vs_md_performance.csv,
+#          data/rating_data.RData,
+#          export/fig1.pdf (Fig. 1: ROC + calibration),
+#          export/fig2.pdf (Fig. 2: decision curve analysis),
+#          export/fig3.pdf (Fig. 3: subgroup calibration-in-the-large).
 # Notes: The psychiatrist-rating design is partially crossed. Most patients were
 #        rated by one psychiatrist, while a selected subgroup was rated by all
 #        three psychiatrists. The fair primary comparison is therefore restricted
@@ -25,10 +29,14 @@ library(betacal)
 library(lme4)
 library(ggrepel)
 library(scales)
+dir.create("data", showWarnings = FALSE, recursive = TRUE)
+dir.create("export", showWarnings = FALSE, recursive = TRUE)
+
+# final_xgb_fit, xgb_train_fit, df_test, ... (from 02 - model_fitting.R)
+load("data/model_data.RData")
 
 set.seed(45)
 cat("\f")
-
 
 # ============================================================================ #
 # Create prediction DF ---------------------------------------------------------
@@ -37,6 +45,11 @@ cat("\f")
 ## Load Psychiatrist Ratings ---------------------------------------------------
 # ---------------------------------------------------------------------------- #
 
+# TODO(landmark-30d): the outcome is now a qualifying rehospitalization on days
+# 31 to 5 years after discharge, among patients alive, in CHS and not readmitted
+# at day 30. The manuscript's description of the psychiatrist task must state
+# this (the ratings were collected before the landmark was introduced), and the
+# rated patients excluded by the landmark drop out of this comparison.
 rank_path <- "data/ranking"
 rankers <- list.files(rank_path)
 
@@ -482,13 +495,24 @@ ggsave(filename = file.path("export","fig2.pdf"), plot = ggplot2::last_plot(),
 # ============================================================================ #
 # DCA ---------------------------------------------------------
 # ============================================================================ #
+med_model <- glm(
+  I(outcome == "1") ~ med_post_hosp_n_antipsychotics,
+  data = df_train,
+  family = binomial()
+)
+
+analysis_df <- analysis_df %>%
+  mutate(
+    med_pred = predict(
+      med_model,
+      newdata = analysis_df,
+      type = "response"
+    )
+  )
 
 dc_plot_df <- dcurves::dca(
-  outcome_num ~ md_score_mean +
-    ml_pred +
-    med_post_hosp_n_antipsychotics,
-  data = analysis_df,
-  as_probability = c("med_post_hosp_n_antipsychotics")
+  outcome_num ~ ml_pred + md_score_mean + med_pred,
+  data = analysis_df
 ) %>%
   standardized_net_benefit() %>%
   as_tibble() %>%
@@ -497,7 +521,7 @@ dc_plot_df <- dcurves::dca(
       case_when(
         label == "md_score_mean" ~ "Psychiatrists ratings",
         label == "ml_pred" ~ "Model predictions",
-        label == "med_post_hosp_n_antipsychotics" ~ "Post-discharge antipsychotic (count)",
+        label == "med_pred" ~ "Post-discharge antipsychotic (count)",
         label == "Treat All" ~ "Assume everyone will rehospitalized",
         label == "Treat None" ~ "Assume no one will rehospitalized",
         TRUE ~ label
